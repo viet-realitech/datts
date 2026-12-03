@@ -1,4 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { encodeMp3 } from './lib/engines/custom';
+import { download } from './lib/export';
 import { useObjectUrl } from './store';
 
 export function Player({ blob }: { blob: Blob }) {
@@ -41,6 +43,23 @@ export function Stars({ value, onChange }: { value: number; onChange: (v: number
 /** Hiện văn bản với phần *nhấn* được tô nổi. */
 export function Marked({ text }: { text: string }) {
   return <>{text.split(/(\*[^*]+\*)/).map((p, i) => (p.startsWith('*') && p.endsWith('*') ? <mark key={i}>{p.slice(1, -1)}</mark> : <span key={i}>{p}</span>))}</>;
+}
+
+/** Nút tải: WAV luôn có; MP3 khi có máy chủ riêng để nén. */
+export function Downloads({ blob, name, serverUrl }: { blob: Blob; name: string; serverUrl: string }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return (
+    <>
+      <button className="ghost" onClick={() => download(blob, `${name}.wav`)}>Tải WAV</button>
+      {serverUrl && <button className="ghost" disabled={busy} onClick={async () => {
+        setBusy(true); setError('');
+        try { download(await encodeMp3(serverUrl, blob), `${name}.mp3`); } catch (e) { setError(errMsg(e)); }
+        setBusy(false);
+      }}>{busy ? 'Đang nén MP3…' : 'Tải MP3'}</button>}
+      {error && <span className="warn" role="alert">{error}</span>}
+    </>
+  );
 }
 
 export const fmtSec = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}` : `${s.toFixed(1)}s`);

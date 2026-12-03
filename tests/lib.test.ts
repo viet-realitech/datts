@@ -6,7 +6,7 @@ import { referenceFor, scriptFromText, STYLES } from '../src/lib/podcast';
 import { LESSONS } from '../src/lib/curriculum';
 import { TRAIN_LESSONS } from '../src/lib/corpus';
 import type { Take } from '../src/lib/db';
-import { readWav } from '../src/lib/export';
+import { readWav, safeFileName } from '../src/lib/export';
 
 const SR = 48000;
 /** Im lặng (nhiễu nền) – giọng giả (sin) – im lặng. */
@@ -101,6 +101,15 @@ describe('podcast', () => {
     const takes = [take('ctx-1-2', 12), take('train-5-1', 5), take('ctx-2-1', 4, false)];
     expect(referenceFor('hoi', takes)?.itemId).toBe('train-5-1');
     expect(referenceFor('chao', takes)).toBeUndefined();
+  });
+});
+
+describe('tên file tải về', () => {
+  it('bỏ dấu tiếng Việt, giữ đuôi file', () => {
+    expect(safeFileName('Dậy sớm có khó không?.mp3')).toBe('Day-som-co-kho-khong.mp3');
+    expect(safeFileName('Đường về — tập 2.wav')).toBe('Duong-ve-tap-2.wav');
+    expect(safeFileName('???.wav')).toBe('datts.wav');
+    expect(safeFileName('datts-dataset-2026-12-03.zip')).toBe('datts-dataset-2026-12-03.zip');
   });
 });
 

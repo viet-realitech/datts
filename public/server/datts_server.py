@@ -19,6 +19,7 @@ API:  GET  /health
       DELETE /dataset                                                — xoá bộ dữ liệu
       POST /train          form: epochs (mặc định 10), rank          — bắt đầu train nền
       GET  /train/status
+      POST /encode         multipart: file (WAV), bitrate            → audio/mpeg (cần ffmpeg)
 """
 import argparse, hashlib, io, json, os, platform, re, shutil, stat, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
@@ -441,6 +442,22 @@ async def synthesize(
     buf = io.BytesIO()
     sf.write(buf, np.clip(audio, -1, 1), rate, format="WAV", subtype="PCM_16")
     return Response(buf.getvalue(), media_type="audio/wav", headers={"X-Speed-Applied": str(applied).lower(), "X-Ref-Seconds": f"{ref_sec:.1f}", **({"X-Similarity": f"{sim:.3f}"} if sim is not None else {})})
+
+
+@app.post("/encode")
+async def encode_mp3(file: UploadFile = File(...), bitrate: int = Form(128)):
+    """Đổi WAV thành MP3 để phát hành (file nhỏ hơn khoảng 6 lần). Cần ffmpeg trên máy chủ."""
+    if not shutil.which("ffmpeg"):
+        raise HTTPException(501, "Máy chủ không có ffmpeg nên chưa xuất được MP3.")
+    bitrate = min(320, max(64, bitrate))
+    with tempfile.TemporaryDirectory() as d:
+        src, dst = os.path.join(d, "in.wav"), os.path.join(d, "out.mp3")
+        with open(src, "wb") as f:
+            f.write(await file.read())
+        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-codec:a", "libmp3lame", "-b:a", f"{bitrate}k", dst], capture_output=True, text=True)
+        if r.returncode != 0 or not os.path.exists(dst):
+            raise HTTPException(400, f"ffmpeg không đổi được file: {r.stderr[-300:]}")
+        return Response(open(dst, "rb").read(), media_type="audio/mpeg")
 
 
 def cloudflared_path() -> str:

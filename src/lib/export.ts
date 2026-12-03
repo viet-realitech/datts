@@ -70,7 +70,17 @@ export async function importDataset(file: Blob, existing: Take[]): Promise<{ add
   return { added, skipped };
 }
 
+/** Tên file chỉ gồm ký tự ASCII: có trình duyệt bỏ hẳn tên có dấu và lưu thành "download" không đuôi. */
+export function safeFileName(name: string): string {
+  const dot = name.lastIndexOf('.');
+  const ext = dot > 0 ? name.slice(dot) : '';
+  const base = (dot > 0 ? name.slice(0, dot) : name).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D')
+    .replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  return (base || 'datts') + ext;
+}
+
 export function download(blob: Blob, name: string) {
+  name = safeFileName(name);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();

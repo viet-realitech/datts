@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { getEngine } from '../lib/engines';
 import { presetLabel, type SynthSettings } from '../lib/engines/types';
-import { download } from '../lib/export';
 import { decodeToMono } from '../lib/recorder';
 import { chunkText } from '../lib/text';
 import { concatFloat32, encodeWav } from '../lib/wav';
 import { useStore } from '../store';
-import { errMsg, Player } from '../ui';
+import { Downloads, errMsg, Player } from '../ui';
 import { clipsOf } from './LabView';
 
 const SLIDERS: { key: keyof SynthSettings; label: string; min: number; max: number; tip: string }[] = [
@@ -85,7 +84,7 @@ export default function StudioView({ goLab }: { goLab: () => void }) {
         {out && (
           <div className="result">
             <Player blob={out} />
-            <button className="ghost" onClick={() => download(out, `datts-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}.wav`)}>Tải WAV</button>
+            <Downloads blob={out} name={`datts-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`} serverUrl={cfg.customUrl} />
           </div>
         )}
       </section>

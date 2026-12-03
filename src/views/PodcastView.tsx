@@ -2,13 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { uid } from '../lib/db';
 import { getEngine } from '../lib/engines';
 import type { SynthSettings } from '../lib/engines/types';
-import { download } from '../lib/export';
 import { referenceFor, scriptFromText, STYLES, TONES, type Segment, type StyleId, type ToneId } from '../lib/podcast';
 import { decodeToMono } from '../lib/recorder';
 import { plain } from '../lib/text';
 import { concatFloat32, encodeWav } from '../lib/wav';
 import { useStore } from '../store';
-import { errMsg, fmtSec, Player } from '../ui';
+import { Downloads, errMsg, fmtSec, Player } from '../ui';
 import { clipsOf } from './LabView';
 
 const DRAFT = 'datts.podcast';
@@ -170,7 +169,7 @@ export default function PodcastView({ goLab, goSettings }: { goLab: () => void; 
             <div className="result">
               <Player blob={out.blob} />
               <span className="dim">{fmtSec(out.seconds)}</span>
-              <button className="ghost" onClick={() => download(out.blob, `${(d.title || 'podcast').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60)}.wav`)}>Tải WAV</button>
+              <Downloads blob={out.blob} name={(d.title || 'podcast').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 60)} serverUrl={cfg.customUrl} />
             </div>
           )}
         </section>

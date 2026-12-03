@@ -56,4 +56,14 @@ export async function startTrain(url: string, epochs: number) {
   fd.append('epochs', String(epochs));
   return json<TrainStatus>(await fetch(api(url, '/train'), { method: 'POST', body: fd }));
 }
+/** Nhờ máy chủ đổi WAV thành MP3 (ffmpeg). */
+export async function encodeMp3(url: string, wav: Blob): Promise<Blob> {
+  const fd = new FormData();
+  fd.append('file', wav, 'audio.wav');
+  let res: Response;
+  try { res = await fetch(api(url, '/encode'), { method: 'POST', body: fd }); }
+  catch { throw new Error('Không gọi được máy chủ riêng để xuất MP3. Kiểm tra máy chủ còn chạy.'); }
+  if (!res.ok) throw await httpError(res);
+  return res.blob();
+}
 export const trainStatus = async (url: string) => json<TrainStatus>(await fetch(api(url, '/train/status')));

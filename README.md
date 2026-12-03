@@ -110,6 +110,7 @@ DELETE {địa chỉ}/dataset
 POST   {địa chỉ}/train           form: epochs (mặc định 10), rank (mặc định 16)
 GET    {địa chỉ}/train/status    → state, step, total, eval_loss, log
 POST   {địa chỉ}/synthesize      thêm voice=finetuned để đọc bằng model đã train
+POST   {địa chỉ}/encode          multipart: file (WAV), bitrate → MP3 (cần ffmpeg trên máy chủ)
 ```
 
 ### Podcast

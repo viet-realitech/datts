@@ -94,6 +94,16 @@ await page.getByRole('button', { name: 'Dựng lại' }).waitFor({ timeout: 300_
 await page.getByRole('button', { name: 'Tải WAV' }).waitFor({ timeout: 300_000 });
 assert.equal(synth.length, 4);
 
+// Xuất MP3 qua ffmpeg của máy chủ.
+const [wavDl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Tải WAV' }).click()]);
+assert.equal(wavDl.suggestedFilename(), 'Day-som-co-kho-khong.wav');
+const [mp3] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Tải MP3' }).click()]);
+assert.equal(mp3.suggestedFilename(), 'Day-som-co-kho-khong.mp3');
+const { statSync } = await import('node:fs');
+const size = statSync(await mp3.path()).size;
+console.log('MP3 nặng', Math.round(size / 1024), 'KB');
+assert.ok(size > 20_000 && size < 400_000);
+
 // Dán kịch bản có sẵn, không cần AI.
 await page.getByRole('button', { name: 'Dán kịch bản có sẵn' }).click();
 await page.getByLabel('Kịch bản', { exact: true }).fill('Xin chào. Bạn khoẻ không?\n\nHẹn gặp lại.');
