@@ -5,6 +5,9 @@ import { httpError, type Engine, type SynthRequest } from './types';
  * POST {url}/synthesize, multipart gồm text, speed, temperature, ref_text và các file ref_audio (WAV);
  * trả về thân là âm thanh. GET {url}/health trả JSON có `engine`.
  */
+/** Độ giống giọng thật (0..1) mà máy chủ chấm cho từng bản đọc, nếu có. */
+export const similarity = new WeakMap<Blob, number>();
+
 export function custom(url: string): Engine {
   const base = url.replace(/\/+$/, '');
   return {
@@ -24,7 +27,10 @@ export function custom(url: string): Engine {
       try { res = await fetch(`${base}/synthesize`, { method: 'POST', body: fd }); }
       catch { throw new Error('Không gọi được máy chủ riêng. Kiểm tra máy chủ còn chạy và địa chỉ trong mục Dữ liệu còn đúng (địa chỉ đổi mỗi lần chạy lại).'); }
       if (!res.ok) throw await httpError(res);
-      return res.blob();
+      const blob = await res.blob();
+      const sim = Number(res.headers.get('X-Similarity'));
+      if (res.headers.has('X-Similarity') && Number.isFinite(sim)) similarity.set(blob, sim);
+      return blob;
     },
   };
 }

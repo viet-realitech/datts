@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TEST_TEXTS } from '../lib/curriculum';
 import { del, put, uid, type Take, type Trial, type Voice } from '../lib/db';
 import { availableEngines, getEngine } from '../lib/engines';
-import { clearDataset, serverHealth, startTrain, trainStatus, uploadClip, type ServerHealth, type TrainStatus } from '../lib/engines/custom';
+import { similarity, clearDataset, serverHealth, startTrain, trainStatus, uploadClip, type ServerHealth, type TrainStatus } from '../lib/engines/custom';
 import { presetLabel, presetsFor, type Clip, type EngineId, type Model } from '../lib/engines/types';
 import { plain } from '../lib/text';
 import { useStore } from '../store';
@@ -145,7 +145,7 @@ function TrainCard({ kept }: { kept: Take[] }) {
   const [health, setHealth] = useState<ServerHealth>();
   const [status, setStatus] = useState<TrainStatus>();
   const [sent, setSent] = useState<{ done: number; total: number }>();
-  const [epochs, setEpochs] = useState(3);
+  const [epochs, setEpochs] = useState(10);
   const [error, setError] = useState('');
   const pending = useRef(false);   // phiên train do chính màn hình này khởi động (hoặc đang chạy dở khi mở lại)
   // Model chỉ học từ câu dài 3–15 giây, thu sạch và đọc đúng chữ.
@@ -210,13 +210,13 @@ function TrainCard({ kept }: { kept: Take[] }) {
           <div className="row wrap">
             <label className="row">Số vòng train
               <select value={epochs} onChange={e => setEpochs(Number(e.target.value))} disabled={busy || !!sent}>
-                <option value={3}>3 — chuẩn</option><option value={6}>6 — bám giọng hơn</option><option value={10}>10 — bám nhất, dễ học vẹt</option>
+                <option value={5}>5 — thử nhanh</option><option value={10}>10 — chuẩn</option><option value={16}>16 — kỹ hơn, lâu hơn</option>
               </select>
             </label>
             <button className="primary" disabled={busy || !!sent || usable.length < min} onClick={run}>
               {sent ? `Đang gửi ${sent.done}/${sent.total}…` : busy ? 'Đang train…' : `Gửi ${usable.length} câu và train`}
             </button>
-            <span className="dim">{health.gpu ? 'Máy chủ có GPU' : 'Máy chủ chạy CPU — vẫn train được, chậm hơn'}</span>
+            <span className="dim">{health.gpu ? 'Máy chủ có GPU — train mất vài phút' : `Máy chủ chạy CPU — ước chừng ${Math.max(5, Math.round((usable.length * epochs * 3) / 60))} phút trở lên. Bật GPU T4 trong Colab để nhanh hơn nhiều.`}</span>
           </div>
         )}
       {status && status.state !== 'idle' && (
@@ -284,7 +284,7 @@ function TrialMaker() {
       const { v, m, p } = jobs[i];
       try {
         const blob = await getEngine(v.engine, cfg).synthesize({ remoteId: v.remoteId, clips: clipsOf(v, takes), finetuned: v.finetuned, text, model: m.id, settings: p.settings });
-        const t: Trial = { id: uid(), voiceId: v.id, voiceName: v.name, engine: v.engine, model: m.id, preset: p.id, settings: p.settings, textId, text, blob, createdAt: Date.now(), rating: 0, note: '' };
+        const t: Trial = { id: uid(), voiceId: v.id, voiceName: v.name, engine: v.engine, model: m.id, preset: p.id, settings: p.settings, textId, text, blob, createdAt: Date.now(), rating: 0, note: '', similarity: similarity.get(blob) };
         await put('trials', t);
       } catch (e) { errs.push(`${v.name} · ${m.name} · ${p.label}: ${errMsg(e)}`); }
       setProgress({ done: i + 1, total: jobs.length });
@@ -369,7 +369,7 @@ function Compare({ onUse }: { onUse: (t: Trial) => void }) {
               <b>{blind ? `Mẫu ${String.fromCharCode(65 + (i % 26))}` : t.voiceName}</b>
               <Stars value={t.rating} onChange={rating => update(t, { rating })} />
             </div>
-            {!blind && <span className="dim">{t.model} · {presetLabel(t.preset)}</span>}
+            {!blind && <span className="dim">{t.model} · {presetLabel(t.preset)}{t.similarity != null && <> · <b className="sim" title="Máy chấm độ giống với giọng thật của bạn. Chỉ để tham khảo — tai bạn mới là trọng tài.">giống {Math.round(t.similarity * 100)}%</b></>}</span>}
             <Player blob={t.blob} />
             <input defaultValue={t.note} placeholder="Ghi chú: chỗ nào hay, chỗ nào gượng…" onBlur={e => { if (e.target.value !== t.note) void update(t, { note: e.target.value }); }} />
             {!blind && (

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { clearAll } from '../lib/db';
 import { checkServer } from '../lib/engines/custom';
-import { buildDataset, download } from '../lib/export';
+import { buildDataset, download, importDataset } from '../lib/export';
 import { useStore } from '../store';
 import { errMsg, fmtSec } from '../ui';
 
@@ -11,6 +11,7 @@ export default function SettingsView() {
   const [persisted, setPersisted] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
+  const [note, setNote] = useState('');
   const [server, setServer] = useState<{ ok: boolean; text: string }>();
   const [copied, setCopied] = useState(false);
   const colab = `from google.colab import drive; drive.mount('/content/drive')\n!pip -q install vieneu peft fastapi uvicorn python-multipart\n!wget -q -O datts_server.py ${new URL('server/datts_server.py', location.href).href}\n!python datts_server.py --tunnel --data-dir /content/drive/MyDrive/datts`;
@@ -49,7 +50,7 @@ export default function SettingsView() {
         <ol className="guide">
           <li>Mở <a href="https://colab.research.google.com/#create=true" target="_blank" rel="noreferrer">colab.research.google.com</a>, tạo sổ tay mới.</li>
           <li>Dán bốn dòng dưới vào ô đầu tiên rồi bấm ▶, cho phép nối Google Drive khi được hỏi (để giữ model đã train). Lần đầu mất vài phút. Muốn train nhanh hơn: Runtime → Change runtime type → T4 GPU trước khi chạy.</li>
-          <li>Khi hiện khung “DÁN ĐỊA CHỈ NÀY…”, chép địa chỉ <code>https://….trycloudflare.com</code> vào ô bên dưới. Giữ tab Colab mở trong lúc dùng.</li>
+          <li>Khi hiện khung “DÁN ĐỊA CHỈ NÀY…”, chép địa chỉ <code>https://….trycloudflare.com</code> vào ô bên dưới. Giữ tab Colab mở trong lúc dùng — trên iPad nên để Colab và Datts cạnh nhau bằng Split View, vì Safari cho tab nền ngủ và Colab sẽ ngắt máy chủ.</li>
         </ol>
         <pre className="code">{colab}</pre>
         <div className="row">
@@ -90,9 +91,21 @@ export default function SettingsView() {
         <div className="row wrap">
           <button className="primary" disabled={busy || !kept.length} onClick={() => exportZip(true)}>Xuất bản chính ({kept.length})</button>
           <button className="ghost" disabled={busy || !takes.length} onClick={() => exportZip(false)}>Xuất tất cả ({takes.length})</button>
+          <label className="filebtn">Nhập lại từ file zip
+            <input type="file" accept=".zip,application/zip" disabled={busy} onChange={async e => {
+              const f = e.target.files?.[0]; e.target.value = '';
+              if (!f) return;
+              setBusy(true); setMsg('');
+              try { const r = await importDataset(f, takes); await refresh(); setNote(`Đã nhập ${r.added} bản thu${r.skipped ? `, bỏ qua ${r.skipped} bản đã có` : ''}.`); }
+              catch (err) { setMsg(`Không nhập được: ${errMsg(err)}`); }
+              setBusy(false);
+            }} />
+          </label>
           {persisted === false && <button className="ghost" onClick={async () => { const ok = await navigator.storage.persist(); setPersisted(ok); setMsg(ok ? '' : 'Trình duyệt chưa cho giữ dữ liệu vĩnh viễn. Trên iPad, hãy “Thêm vào Màn hình chính” rồi mở từ đó, và xuất zip thường xuyên.'); }}>Giữ dữ liệu không bị dọn</button>}
           {persisted && <span className="badge">✓ Dữ liệu được giữ lâu dài</span>}
         </div>
+        {note && <p className="badge" role="status">{note}</p>}
+        {persisted === false && <p className="warn">Safari có thể tự xoá dữ liệu của trang nếu bạn không mở nó trong 7 ngày. Hãy “Thêm vào Màn hình chính” rồi mở app từ đó, và xuất zip sau mỗi buổi thu.</p>}
         {msg && <p className="error" role="alert">{msg}</p>}
       </section>
 

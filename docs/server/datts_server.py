@@ -17,7 +17,7 @@ API:  GET  /health
       POST /synthesize     multipart: text, voice (clone|finetuned), ref_audio (1+ WAV, khi clone), speed, temperature, denoise  →  audio/wav 48 kHz
       POST /dataset/clip   multipart: name, text, file (WAV)        — nạp một câu vào bộ dữ liệu train
       DELETE /dataset                                                — xoá bộ dữ liệu
-      POST /train          form: epochs, rank                        — bắt đầu train nền
+      POST /train          form: epochs (mặc định 10), rank          — bắt đầu train nền
       GET  /train/status
 """
 import argparse, hashlib, io, json, os, platform, re, shutil, stat, subprocess, sys, tempfile, threading, time, urllib.request
@@ -38,10 +38,11 @@ VIENEU_COMMIT = "512de86"   # bản đã chạy thử với máy chủ này; mã
 VOICE_NAME = "Giọng của tôi"
 MIN_CLIPS = int(os.environ.get("DATTS_MIN_CLIPS", "20"))
 DATA = Path(tempfile.mkdtemp(prefix="datts-data-"))   # main() đổi sang --data-dir nếu có
+DEVICE = "auto"            # thiết bị đọc của model đã train: auto | cpu | cuda
 
 app = FastAPI(title="Datts voice server")
 # Trình duyệt trên iPad gọi thẳng từ trang Datts, nên phải cho phép gọi chéo nguồn.
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Speed-Applied", "X-Ref-Seconds"])
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Speed-Applied", "X-Ref-Seconds", "X-Similarity"])
 
 _tts = None
 _ft = None                 # model đã train trên giọng người dùng
@@ -78,6 +79,18 @@ def has_gpu() -> bool:
         return False
 
 
+def infer_device() -> str:
+    """GPU chỉ khi nó chạy được bf16. GPU đời cũ (như T4 của Colab) phải lùi về fp16, đường mà VieNeu ghi rõ là
+    chưa kiểm chứng chất lượng, nên ở đó đọc bằng CPU — model nhỏ, CPU vẫn đọc nhanh hơn thời gian thực."""
+    if DEVICE != "auto":
+        return DEVICE
+    try:
+        import torch
+        return "cuda" if torch.cuda.is_available() and torch.cuda.is_bf16_supported() else "cpu"
+    except Exception:
+        return "cpu"
+
+
 def merged_dir() -> Path:
     return DATA / "output" / "my_voice" / "merged"
 
@@ -97,7 +110,7 @@ def ft():
         from vieneu import Vieneu
         print("Đang nạp model đã train…", flush=True)
         rel = os.path.relpath(merged_dir(), os.getcwd())
-        _ft = Vieneu(mode="v3turbo", backbone_repo=rel, backend="pytorch", device="cuda" if has_gpu() else "cpu")
+        _ft = Vieneu(mode="v3turbo", backbone_repo=rel, backend="pytorch", device=infer_device())
     return _ft
 
 
@@ -106,7 +119,7 @@ def tts():
     if _tts is None:
         from vieneu import Vieneu
         print("Đang nạp model VieNeu-TTS (lần đầu sẽ tải khoảng vài trăm MB)…", flush=True)
-        _tts = Vieneu()
+        _tts = Vieneu(backend="onnx")   # đường CPU/ONNX: đã chạy thử, và không phụ thuộc đời GPU
         print("Model đã sẵn sàng.", flush=True)
     return _tts
 
@@ -141,6 +154,41 @@ def build_reference(blobs: list[bytes]) -> tuple[str, float]:
         raise HTTPException(400, "Mẫu giọng quá ngắn — cần ít nhất 1 giây, tốt nhất 4–8 giây.")
     sf.write(path, np.concatenate(parts), rate, subtype="PCM_16")
     return path, total
+
+
+_centroid = {"key": None, "vec": None}
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / (float(np.linalg.norm(v)) + 1e-9)
+
+
+def voice_print(audio: np.ndarray, rate: int) -> np.ndarray:
+    """Vector đặc trưng người nói (192 chiều) từ bộ mã hoá giọng của chính model."""
+    return _unit(np.asarray(tts().engine._ensure_speaker_encoder().embed(audio, rate), dtype="float32"))
+
+
+def target_print(ref_path):
+    """Giọng thật để so: trung bình của tối đa 40 bản thu trong bộ dữ liệu; chưa có bộ dữ liệu thì lấy bản mẫu."""
+    index = load_index()
+    if index:
+        names = sorted(index)[:40]
+        key = (len(index), names[0], names[-1])
+        if _centroid["key"] != key:
+            vecs = []
+            for n in names:
+                try:
+                    a, sr = sf.read(str(dataset_dir() / "raw_audio" / f"{n}.wav"), dtype="float32", always_2d=True)
+                    vecs.append(voice_print(a.mean(axis=1), sr))
+                except Exception:
+                    pass
+            _centroid.update(key=key, vec=_unit(np.mean(vecs, axis=0)) if vecs else None)
+        if _centroid["vec"] is not None:
+            return _centroid["vec"]
+    if ref_path:
+        a, sr = sf.read(ref_path, dtype="float32", always_2d=True)
+        return voice_print(a.mean(axis=1), sr)
+    return None
 
 
 def change_speed(audio: np.ndarray, rate: int, speed: float) -> tuple[np.ndarray, bool]:
@@ -319,7 +367,7 @@ def _train_job(epochs: float, rank: int) -> None:
 
 
 @app.post("/train")
-def start_train(epochs: float = Form(3.0), rank: int = Form(16)):
+def start_train(epochs: float = Form(10.0), rank: int = Form(16)):
     if not has_torch():
         raise HTTPException(409, "Máy chủ thiếu PyTorch để train: pip install torch transformers peft accelerate pyarrow safetensors")
     index = load_index()
@@ -330,7 +378,7 @@ def start_train(epochs: float = Form(3.0), rank: int = Form(16)):
         if _train["state"] in ("preparing", "training", "packaging"):
             raise HTTPException(409, "Đang train rồi.")
         _train.update(state="preparing", step=0, total=0, eval_loss=None, message="", log=[], started=time.time(), gpu=has_gpu(), clips=len(usable))
-    threading.Thread(target=_train_job, args=(min(10.0, max(0.5, epochs)), min(64, max(4, rank))), daemon=True).start()
+    threading.Thread(target=_train_job, args=(min(30.0, max(0.5, epochs)), min(64, max(4, rank))), daemon=True).start()
     return train_status()
 
 
@@ -372,12 +420,19 @@ async def synthesize(
             kw = {"voice": VOICE_NAME} if finetuned else {"ref_audio": ref_path, "denoise": denoise}
             audio = np.asarray(engine.infer(text, temperature=temperature, **kw), dtype="float32")
             rate = int(engine.sample_rate)
-            print(f"  {len(text)} ký tự → {len(audio) / rate:.1f}s âm thanh trong {time.time() - started:.1f}s", flush=True)
-            return audio, rate
+            sim = None
+            try:   # điểm giống chỉ để tham khảo; lỗi ở đây không được làm hỏng bản đọc
+                target = target_print(ref_path)
+                if target is not None:
+                    sim = float(voice_print(audio, rate) @ target)
+            except Exception as e:
+                print("  không tính được độ giống:", e, flush=True)
+            print(f"  {len(text)} ký tự → {len(audio) / rate:.1f}s âm thanh trong {time.time() - started:.1f}s" + (f", độ giống {sim:.2f}" if sim is not None else ""), flush=True)
+            return audio, rate, sim
 
     try:
         import anyio
-        audio, rate = await anyio.to_thread.run_sync(run)
+        audio, rate, sim = await anyio.to_thread.run_sync(run)
     except HTTPException:
         raise
     except Exception as e:
@@ -385,7 +440,7 @@ async def synthesize(
     audio, applied = change_speed(audio, rate, speed)
     buf = io.BytesIO()
     sf.write(buf, np.clip(audio, -1, 1), rate, format="WAV", subtype="PCM_16")
-    return Response(buf.getvalue(), media_type="audio/wav", headers={"X-Speed-Applied": str(applied).lower(), "X-Ref-Seconds": f"{ref_sec:.1f}"})
+    return Response(buf.getvalue(), media_type="audio/wav", headers={"X-Speed-Applied": str(applied).lower(), "X-Ref-Seconds": f"{ref_sec:.1f}", **({"X-Similarity": f"{sim:.3f}"} if sim is not None else {})})
 
 
 def cloudflared_path() -> str:
@@ -425,8 +480,10 @@ if __name__ == "__main__":
     ap.add_argument("--port", type=int, default=8000)
     ap.add_argument("--host", default="127.0.0.1", help="đặt 0.0.0.0 để máy khác trong mạng LAN gọi được (khi không dùng --tunnel)")
     ap.add_argument("--tunnel", action="store_true", help="mở địa chỉ HTTPS công khai qua Cloudflare để iPad gọi được")
+    ap.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"], help="thiết bị đọc của model đã train (auto: GPU nếu nó chạy được bf16, không thì CPU)")
     ap.add_argument("--data-dir", default=None, help="nơi giữ bộ dữ liệu và model đã train qua các lần chạy (mặc định: thư mục tạm, mất khi tắt)")
     args = ap.parse_args()
+    DEVICE = args.device
     if args.data_dir:
         DATA = Path(args.data_dir).resolve()
         DATA.mkdir(parents=True, exist_ok=True)

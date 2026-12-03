@@ -90,10 +90,24 @@ commit đã thử). Nên có 100–300 câu, 10–30 phút. Train chạy đượ
 hơn. Thêm `--data-dir` (trên Colab: một thư mục Google Drive) để giữ bộ dữ liệu và model qua các lần chạy.
 Máy chủ giữ một model đã train tại một thời điểm.
 
+Mặc định train 10 vòng. Con số này lấy từ một phép thử trên 20 phút giọng một người thật (150 câu của bộ
+VIVOS), đo độ giống người nói trên 12 câu giữ riêng bằng bộ mã hoá giọng của model và bằng Resemblyzer:
+
+| Cách đọc | Bộ mã hoá của model | Resemblyzer |
+| --- | --- | --- |
+| Bản thu thật của chính người đó | 0,90 | 0,95 |
+| Clone nhanh từ một mẫu | 0,76–0,79 | 0,91–0,93 |
+| Train 3 vòng | 0,77 | 0,94 |
+| Train 10 vòng | 0,82 | 0,95 |
+| Người khác | 0,32 | 0,69 |
+
+Độ giống không đo được giọng có tự nhiên hay "nhựa" — phần đó vẫn phải nghe. Máy chủ trả điểm này cho
+từng bản đọc (header `X-Similarity`), app hiện nó trên thẻ mẫu thử.
+
 ```
 POST   {địa chỉ}/dataset/clip    multipart: name, text, file (WAV)
 DELETE {địa chỉ}/dataset
-POST   {địa chỉ}/train           form: epochs (mặc định 3), rank (mặc định 16)
+POST   {địa chỉ}/train           form: epochs (mặc định 10), rank (mặc định 16)
 GET    {địa chỉ}/train/status    → state, step, total, eval_loss, log
 POST   {địa chỉ}/synthesize      thêm voice=finetuned để đọc bằng model đã train
 ```

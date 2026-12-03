@@ -1,5 +1,6 @@
-import { zipSync, strToU8 } from 'fflate';
-import type { Take } from './db';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { analyze, peaks } from './analyze';
+import { put, uid, type Take } from './db';
 import { plain } from './text';
 
 /** Gói bản thu thành bộ dữ liệu kiểu LJSpeech: wavs/*.wav + metadata.csv (id|văn bản) + takes.json. */
@@ -14,12 +15,59 @@ export async function buildDataset(takes: Take[]): Promise<Blob> {
     const id = n === 1 ? t.itemId : `${t.itemId}_${n}`;
     files[`wavs/${id}.wav`] = new Uint8Array(await t.blob.arrayBuffer());
     rows.push(`${id}|${plain(t.text)}`);
-    meta.push({ id, lesson: t.lessonId, text: plain(t.text), markedText: t.text, sampleRate: t.sampleRate, kept: t.kept, transcript: t.transcript, match: t.match, metrics: t.metrics });
+    meta.push({ id, itemId: t.itemId, createdAt: t.createdAt, lesson: t.lessonId, text: plain(t.text), markedText: t.text, sampleRate: t.sampleRate, kept: t.kept, transcript: t.transcript, match: t.match, metrics: t.metrics });
   }
   files['metadata.csv'] = strToU8(rows.join('\n') + '\n');
   files['takes.json'] = strToU8(JSON.stringify(meta, null, 2));
   // WAV không nén thêm được bao nhiêu; lưu nguyên để nhanh và nhẹ RAM trên iPad.
   return new Blob([zipSync(files, { level: 0 })], { type: 'application/zip' });
+}
+
+/** Đọc WAV PCM 16-bit (đúng kiểu file app ghi ra) thành mẫu float mono. */
+export function readWav(bytes: Uint8Array): { samples: Float32Array; sampleRate: number } {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const tag = (o: number) => String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3));
+  if (bytes.length < 44 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') throw new Error('không phải file WAV');
+  let o = 12, sampleRate = 0, channels = 1, bits = 16;
+  while (o + 8 <= bytes.length) {
+    const id = tag(o), size = v.getUint32(o + 4, true);
+    if (id === 'fmt ') { channels = v.getUint16(o + 10, true); sampleRate = v.getUint32(o + 12, true); bits = v.getUint16(o + 22, true); }
+    else if (id === 'data') {
+      if (bits !== 16 || !sampleRate) throw new Error('chỉ nhận WAV 16-bit');
+      const n = Math.floor(Math.min(size, bytes.length - o - 8) / (2 * channels));
+      const samples = new Float32Array(n);
+      for (let i = 0; i < n; i++) { let s = 0; for (let c = 0; c < channels; c++) s += v.getInt16(o + 8 + (i * channels + c) * 2, true); samples[i] = s / channels / 32768; }
+      return { samples, sampleRate };
+    }
+    o += 8 + size + (size % 2);
+  }
+  throw new Error('WAV thiếu phần âm thanh');
+}
+
+/** Nhập lại bản thu từ file zip đã xuất. Bỏ qua bản đã có sẵn (cùng câu, cùng thời điểm thu). */
+export async function importDataset(file: Blob, existing: Take[]): Promise<{ added: number; skipped: number }> {
+  const files = unzipSync(new Uint8Array(await file.arrayBuffer()));
+  if (!files['takes.json']) throw new Error('File zip này không phải bản xuất từ Datts (thiếu takes.json).');
+  const meta = JSON.parse(strFromU8(files['takes.json'])) as { id: string; itemId?: string; createdAt?: number; lesson: string; text: string; markedText?: string; kept?: boolean; transcript?: string; match?: number }[];
+  const have = new Set(existing.map(t => `${t.itemId}@${t.createdAt}`));
+  const keptItems = new Set(existing.filter(t => t.kept).map(t => t.itemId));
+  let added = 0, skipped = 0;
+  for (const [i, m] of meta.entries()) {
+    const wav = files[`wavs/${m.id}.wav`];
+    const itemId = m.itemId ?? m.id.replace(/_\d+$/, '');
+    const createdAt = m.createdAt ?? Date.now() + i;
+    if (!wav || have.has(`${itemId}@${createdAt}`)) { skipped++; continue; }
+    const { samples, sampleRate } = readWav(wav);
+    const text = m.markedText ?? m.text;
+    const kept = !!m.kept && !keptItems.has(itemId);   // không tranh chỗ bản chính đang có
+    if (kept) keptItems.add(itemId);
+    await put('takes', {
+      id: uid(), itemId, lessonId: m.lesson, text, createdAt, sampleRate, blob: new Blob([wav.slice()], { type: 'audio/wav' }),
+      metrics: analyze(samples, sampleRate, text), peaks: Array.from(peaks(samples, 160)), kept, transcript: m.transcript, match: m.match,
+    });
+    added++;
+  }
+  return { added, skipped };
 }
 
 export function download(blob: Blob, name: string) {

@@ -18,6 +18,7 @@ export interface Trial {
   id: string; voiceId: string; voiceName: string; engine: EngineId; model: string; preset: string;
   settings: SynthSettings; textId: string; text: string; blob: Blob; createdAt: number;
   rating: number; note: string;
+  similarity?: number;      // độ giống giọng thật do máy chủ chấm (0..1)
 }
 interface Schema extends DBSchema {
   takes: { key: string; value: Take; indexes: { item: string } };
@@ -53,6 +54,7 @@ export async function keepTake(takes: Take[], take: Take): Promise<void> {
 // Cấu hình nhỏ (khoá API, micro, công thức đang dùng) để ở localStorage trên chính thiết bị này.
 export interface Config {
   elevenKey: string; customUrl: string; deviceId: string; claudeKey: string;
+  autoNext?: boolean;       // tự sang câu sau khi bản thu đạt (mặc định bật)
   recipe?: { voiceId: string; model: string; preset: string; settings: SynthSettings };
 }
 const KEY = 'datts.config';

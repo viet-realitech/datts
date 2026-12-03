@@ -101,6 +101,20 @@ await shot('5-du-lieu');
 await page.reload();
 await page.locator('.take.kept').waitFor();
 
+// 5. Nhập lại từ zip: bản đã có thì bỏ qua; xoá sạch rồi nhập lại thì khôi phục được.
+const zip = await dl.path();
+await page.getByRole('tab', { name: 'Dữ liệu' }).click();
+await page.locator('.filebtn input').setInputFiles(zip);
+await page.getByText('Đã nhập 0 bản thu, bỏ qua 1 bản đã có.').waitFor();
+page.once('dialog', d => d.accept());
+await page.getByRole('button', { name: 'Xoá tất cả trên thiết bị này' }).click();
+await page.getByRole('button', { name: /Xuất bản chính \(0\)/ }).waitFor();
+await page.locator('.filebtn input').setInputFiles(zip);
+await page.getByText('Đã nhập 1 bản thu.').waitFor();
+await page.getByRole('tab', { name: 'Thu âm' }).click();
+await page.locator('.take.kept').waitFor();
+assert.match(await page.locator('.take.kept .chips').innerText(), /Khớp lời 100%/);
+
 // Bố cục điện thoại/iPad dọc không tràn ngang
 await page.setViewportSize({ width: 390, height: 780 });
 assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'tràn ngang ở 390px');

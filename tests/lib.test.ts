@@ -6,6 +6,7 @@ import { referenceFor, scriptFromText, STYLES } from '../src/lib/podcast';
 import { LESSONS } from '../src/lib/curriculum';
 import { TRAIN_LESSONS } from '../src/lib/corpus';
 import type { Take } from '../src/lib/db';
+import { readWav } from '../src/lib/export';
 
 const SR = 48000;
 /** Im lặng (nhiễu nền) – giọng giả (sin) – im lặng. */
@@ -100,5 +101,15 @@ describe('podcast', () => {
     const takes = [take('ctx-1-2', 12), take('train-5-1', 5), take('ctx-2-1', 4, false)];
     expect(referenceFor('hoi', takes)?.itemId).toBe('train-5-1');
     expect(referenceFor('chao', takes)).toBeUndefined();
+  });
+});
+
+describe('nhập lại bản thu', () => {
+  it('đọc đúng WAV do app ghi ra', async () => {
+    const src = new Float32Array([0, 0.5, -0.5, 0.25]);
+    const { samples, sampleRate } = readWav(new Uint8Array(await encodeWav(src, SR).arrayBuffer()));
+    expect(sampleRate).toBe(SR);
+    expect(Array.from(samples).map(x => +x.toFixed(3))).toEqual([0, 0.5, -0.5, 0.25]);
+    expect(() => readWav(new Uint8Array(60))).toThrow();
   });
 });

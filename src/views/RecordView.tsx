@@ -10,6 +10,7 @@ import { useStore } from '../store';
 import { errMsg, fmtSec, Marked, Player, Wave } from '../ui';
 
 type Status = 'off' | 'opening' | 'ready' | 'recording';
+const AUTO_NEXT_SCORE = 80;
 
 export default function RecordView() {
   const { takes, lessons, cfg, setCfg, refresh } = useStore();
@@ -27,6 +28,8 @@ export default function RecordView() {
   const lesson = lessons.find(l => l.id === lessonId) ?? lessons[0];
   const item = lesson.items[Math.min(idx, lesson.items.length - 1)];
   const itemTakes = useMemo(() => takes.filter(t => t.itemId === item.id).sort((a, b) => b.createdAt - a.createdAt), [takes, item.id]);
+  const itemRef = useRef(item.id);
+  itemRef.current = item.id;
   const done = useMemo(() => new Set(takes.filter(t => t.kept).map(t => t.itemId)), [takes]);
 
   useEffect(() => () => { void rec.current?.close(); }, []);
@@ -81,7 +84,14 @@ export default function RecordView() {
     else await put('takes', take);
     await refresh();
     if (metrics.score > 0) void verify(take);
-  }, [item, lesson.id, itemTakes, takes, refresh, verify]);
+    // Lần thu đầu tiên: xin trình duyệt đừng tự dọn dữ liệu (Safari xoá sau 7 ngày không mở trang).
+    if (!takes.length) void navigator.storage?.persist?.().catch(() => false);
+    // Thu hàng loạt: bản đạt thì tự sang câu kế, đủ lâu để kịp thấy điểm.
+    if (promote && metrics.score >= AUTO_NEXT_SCORE && cfg.autoNext !== false) {
+      const at = item.id;
+      setTimeout(() => { if (itemRef.current === at) setIdx(i => Math.min(lesson.items.length - 1, i + 1)); }, 900);
+    }
+  }, [item, lesson.id, lesson.items.length, itemTakes, takes, refresh, verify, cfg.autoNext]);
 
   const toggle = useCallback(() => {
     if (status === 'off') { void openMic(); return; }
@@ -176,6 +186,7 @@ export default function RecordView() {
           <button className="key" onClick={() => go(1)} disabled={idx >= lesson.items.length - 1 || status === 'recording'} aria-label="Câu sau">▶<small>Sau</small></button>
         </div>
 
+        <label className="row autonext"><input type="checkbox" checked={cfg.autoNext !== false} onChange={e => setCfg({ ...cfg, autoNext: e.target.checked })} /> Tự sang câu sau khi bản thu đạt {AUTO_NEXT_SCORE} điểm trở lên</label>
         <div className="micbar dim">
           {status === 'off' ? 'Cắm bộ thu DJI Mic Mini vào cổng USB-C của iPad rồi bấm "Bật micro".' : (
             <>
