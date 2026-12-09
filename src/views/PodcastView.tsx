@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { uid } from '../lib/db';
+import { all, del, put, uid, type Asset } from '../lib/db';
+import { mixEpisode, normalize, INTRO_SEC, OUTRO_SEC } from '../lib/mix';
 import { getEngine } from '../lib/engines';
 import type { SynthSettings } from '../lib/engines/types';
 import { referenceFor, scriptFromText, STYLES, TONES, type Segment, type StyleId, type ToneId } from '../lib/podcast';
@@ -28,6 +29,13 @@ export default function PodcastView({ goLab, goSettings }: { goLab: () => void; 
   const [out, setOut] = useState<{ blob: Blob; seconds: number }>();
   // Âm thanh từng đoạn đã đọc, để sửa một đoạn thì không phải đọc lại cả tập.
   const cache = useRef(new Map<string, { samples: Float32Array; rate: number }>());
+  const [music, setMusic] = useState<{ intro?: Asset; outro?: Asset }>({});
+  useEffect(() => { void all('assets').then(l => setMusic({ intro: l.find(a => a.id === 'intro'), outro: l.find(a => a.id === 'outro') })); }, []);
+  const pickMusic = async (id: Asset['id'], file?: File) => {
+    if (file) { const a: Asset = { id, name: file.name, blob: file }; await put('assets', a); setMusic(m => ({ ...m, [id]: a })); }
+    else { await del('assets', id); setMusic(m => ({ ...m, [id]: undefined })); }
+    setOut(undefined);
+  };
   const set = (p: Partial<Draft>) => setD(prev => ({ ...prev, ...p }));
   useEffect(() => { try { localStorage.setItem(DRAFT, JSON.stringify(d)); } catch { /* chế độ riêng tư */ } }, [d]);
 
@@ -78,12 +86,13 @@ export default function PodcastView({ goLab, goSettings }: { goLab: () => void; 
         if (i) parts.push(new Float32Array(Math.round(rate * (s.newPara ? PARA_PAUSE : PAUSE))));
         parts.push(audio.samples);
       }
-      const all = concatFloat32(parts);
-      // Đưa đỉnh về -1 dB để các đoạn đọc từ mẫu khác nhau không lệch âm lượng quá tay khi phát hành.
-      let peak = 0;
-      for (let i = 0; i < all.length; i++) { const a = Math.abs(all[i]); if (a > peak) peak = a; }
-      if (peak > 0) { const g = 0.89 / peak; for (let i = 0; i < all.length; i++) all[i] *= g; }
-      setOut({ blob: encodeWav(all, rate), seconds: all.length / rate });
+      // Ghép nhạc (nếu có) rồi đưa đỉnh về -1 dB để âm lượng đồng đều khi phát hành.
+      const clip = async (a?: Asset) => { if (!a) return undefined; const m = await decodeToMono(a.blob); return { samples: m.samples, rate: m.sampleRate }; };
+      let intro, outro;
+      try { intro = await clip(music.intro); outro = await clip(music.outro); }
+      catch { throw new Error('Không đọc được file nhạc. Hãy chọn file MP3, M4A hoặc WAV khác'); }
+      const whole = normalize(mixEpisode(concatFloat32(parts), rate, { intro, outro }));
+      setOut({ blob: encodeWav(whole, rate), seconds: whole.length / rate });
     } catch (e) { setError(`${errMsg(e)} — các đoạn đã đọc xong được giữ lại, bấm “Dựng tập” để đọc tiếp.`); }
     setProgress(undefined);
   };
@@ -158,6 +167,16 @@ export default function PodcastView({ goLab, goSettings }: { goLab: () => void; 
                   : 'Cả tập đọc theo ngữ điệu của mẫu giọng đã chọn.'}
                 {recipe ? ' Tốc độ và thông số lấy từ công thức bạn chọn ở Studio.' : ''}
               </p>
+              <div className="row wrap music">
+                {([['intro', 'Nhạc mở đầu', INTRO_SEC], ['outro', 'Nhạc kết', OUTRO_SEC]] as const).map(([id, label, sec]) => (
+                  music[id]
+                    ? <span key={id} className="chosen"><b>{label}:</b> {music[id]!.name} <button className="ghost" aria-label={`Bỏ ${label.toLowerCase()}`} onClick={() => pickMusic(id)}>Bỏ</button></span>
+                    : <label key={id} className="filebtn">＋ {label} <small>(tối đa {sec} giây đầu)</small>
+                        <input type="file" accept="audio/*" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void pickMusic(id, f); }} />
+                      </label>
+                ))}
+              </div>
+              <p className="dim">Nhạc là tuỳ chọn: chọn file của bạn (nhạc bạn có quyền dùng). Nhạc mở đầu nhỏ dần khi giọng vào; nhạc kết nổi lên dưới câu cuối.</p>
               {missing.length > 0 && <p className="warn">Chưa có bản thu mẫu cho ngữ điệu: {missing.map(m => STYLES.find(s => s.id === m)!.label).join(', ')}. Các đoạn đó sẽ dùng mẫu của giọng đã chọn. Thu các bài “Ngữ cảnh” và “Dẫn podcast” để có đủ.</p>}
               <div className="row end wrap">
                 <button className="primary" disabled={!!progress} onClick={build}>{progress ? `Đang đọc đoạn ${progress.done + 1}/${progress.total}…` : out ? 'Dựng lại' : 'Dựng tập'}</button>

@@ -20,28 +20,33 @@ export interface Trial {
   rating: number; note: string;
   similarity?: number;      // độ giống giọng thật do máy chủ chấm (0..1)
 }
+export interface Asset { id: 'intro' | 'outro'; name: string; blob: Blob }
 interface Schema extends DBSchema {
   takes: { key: string; value: Take; indexes: { item: string } };
   lessons: { key: string; value: Lesson };
   voices: { key: string; value: Voice };
   trials: { key: string; value: Trial };
+  assets: { key: string; value: Asset };
 }
-type Store = 'takes' | 'lessons' | 'voices' | 'trials';
+type Store = 'takes' | 'lessons' | 'voices' | 'trials' | 'assets';
 
 let dbp: Promise<IDBPDatabase<Schema>> | undefined;
-const db = () => (dbp ??= openDB<Schema>('datts', 1, {
-  upgrade(d) {
-    d.createObjectStore('takes', { keyPath: 'id' }).createIndex('item', 'itemId');
-    d.createObjectStore('lessons', { keyPath: 'id' });
-    d.createObjectStore('voices', { keyPath: 'id' });
-    d.createObjectStore('trials', { keyPath: 'id' });
+const db = () => (dbp ??= openDB<Schema>('datts', 2, {
+  upgrade(d, oldVersion) {
+    if (oldVersion < 1) {
+      d.createObjectStore('takes', { keyPath: 'id' }).createIndex('item', 'itemId');
+      d.createObjectStore('lessons', { keyPath: 'id' });
+      d.createObjectStore('voices', { keyPath: 'id' });
+      d.createObjectStore('trials', { keyPath: 'id' });
+    }
+    if (oldVersion < 2) d.createObjectStore('assets', { keyPath: 'id' });   // nhạc mở đầu / kết của podcast
   },
 }));
 
 export const all = async <S extends Store>(s: S) => (await db()).getAll(s) as Promise<Schema[S]['value'][]>;
 export const put = async <S extends Store>(s: S, v: Schema[S]['value']) => { await (await db()).put(s, v as never); };
 export const del = async (s: Store, id: string) => { await (await db()).delete(s, id); };
-export const clearAll = async () => { const d = await db(); await Promise.all((['takes', 'lessons', 'voices', 'trials'] as Store[]).map(s => d.clear(s))); };
+export const clearAll = async () => { const d = await db(); await Promise.all((['takes', 'lessons', 'voices', 'trials', 'assets'] as Store[]).map(s => d.clear(s))); };
 
 export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 

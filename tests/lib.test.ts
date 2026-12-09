@@ -7,6 +7,7 @@ import { LESSONS } from '../src/lib/curriculum';
 import { TRAIN_LESSONS } from '../src/lib/corpus';
 import type { Take } from '../src/lib/db';
 import { readWav, safeFileName } from '../src/lib/export';
+import { mixEpisode, normalize, resample } from '../src/lib/mix';
 
 const SR = 48000;
 /** Im lặng (nhiễu nền) – giọng giả (sin) – im lặng. */
@@ -120,5 +121,28 @@ describe('nhập lại bản thu', () => {
     expect(sampleRate).toBe(SR);
     expect(Array.from(samples).map(x => +x.toFixed(3))).toEqual([0, 0.5, -0.5, 0.25]);
     expect(() => readWav(new Uint8Array(60))).toThrow();
+  });
+});
+
+describe('ghép nhạc vào tập', () => {
+  const tone = (sec: number, rate: number, amp: number) => Float32Array.from({ length: Math.round(sec * rate) }, (_, i) => amp * Math.sin(i / 5));
+  it('đổi tần số lấy mẫu giữ nguyên thời lượng', () => {
+    expect(resample(tone(2, 44100, 1), 44100, 48000).length).toBe(96000);
+    expect(resample(new Float32Array([0, 1]), 2, 4)).toEqual(new Float32Array([0, 0.5, 1, 1]));
+  });
+  it('không có nhạc thì trả về đúng bản đọc', () => {
+    const v = tone(3, 1000, 0.5);
+    expect(mixEpisode(v, 1000, {})).toEqual(v);
+  });
+  it('nhạc mở đầu đi trước, giọng chồng lên 1,5 giây cuối; nhạc kết nổi lên dưới câu cuối rồi tắt dần', () => {
+    const rate = 1000, v = tone(10, rate, 0.8), music = { samples: tone(20, 500, 0.3), rate: 500 };
+    const out = mixEpisode(v, rate, { intro: music, outro: music });
+    // 6s nhạc mở (giọng vào ở giây 4,5) + 10s giọng; nhạc kết vào ở giây 13 và dài 9s → hết ở giây 22
+    expect(out.length).toBe(22000);
+    const peak = (a: number, b: number) => Math.max(...Array.from(out.slice(a, b), Math.abs));
+    expect(peak(1000, 4000)).toBeCloseTo(0.4, 1);          // chỉ nhạc: bằng nửa đỉnh giọng
+    expect(peak(5990, 6000)).toBeGreaterThan(0.2);         // giọng đã vào khi nhạc tắt
+    expect(peak(21990, 22000)).toBeLessThan(0.01);         // nhạc kết tắt hẳn
+    expect(Math.max(...Array.from(normalize(out), Math.abs))).toBeCloseTo(0.89, 2);
   });
 });

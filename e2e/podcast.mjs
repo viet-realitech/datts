@@ -76,6 +76,18 @@ assert.equal(await page.getByLabel('Ngữ điệu đoạn 2').inputValue(), 'hoi
 await page.getByText(/Chưa có bản thu mẫu cho ngữ điệu: Chào, tươi, Chốt, kết/).waitFor();
 if (shots) await page.screenshot({ path: `${shots}/11-podcast.png`, fullPage: true });
 
+// Nhạc mở đầu: 3 giây âm thuần, tự tạo.
+const { writeFileSync, mkdtempSync } = await import('node:fs');
+const { tmpdir } = await import('node:os');
+const tone = (() => { const sr = 22050, n = sr * 3, b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(9000 * Math.sin(i / 8)), 44 + i * 2); return b; })();
+const musicPath = `${mkdtempSync(`${tmpdir()}/datts-`)}/nhac-mo-dau.wav`;
+writeFileSync(musicPath, tone);
+await page.locator('.music .filebtn input').first().setInputFiles(musicPath);
+await page.getByText('nhac-mo-dau.wav').waitFor();
+
 await page.getByRole('button', { name: 'Dựng tập' }).click();
 await page.getByRole('button', { name: 'Tải WAV' }).waitFor({ timeout: 300_000 });
 assert.equal(await page.locator('.error').count(), 0);
@@ -86,6 +98,13 @@ assert.match(synth[0], /filename="ctx-1-1\.wav"/);
 const d = await page.locator('.result audio').evaluate(a => new Promise(r => { if (a.duration) r(a.duration); else a.onloadedmetadata = () => r(a.duration); }));
 console.log('Tập dựng xong dài', d.toFixed(1), 'giây');
 assert.ok(d > 8);
+// Bỏ nhạc rồi dựng lại (không đọc lại đoạn nào): tập ngắn đi đúng 1,5 giây = 3 giây nhạc trừ 1,5 giây chồng lên giọng.
+await page.getByRole('button', { name: 'Bỏ nhạc mở đầu' }).click();
+await page.getByRole('button', { name: 'Dựng tập' }).click();
+await page.getByRole('button', { name: 'Tải WAV' }).waitFor({ timeout: 300_000 });
+const d2 = await page.locator('.result audio').evaluate(a => new Promise(r => { if (a.duration) r(a.duration); else a.onloadedmetadata = () => r(a.duration); }));
+assert.ok(Math.abs(d - d2 - 1.5) < 0.05, `chênh ${d - d2}`);
+assert.equal(synth.length, 3);
 
 // Sửa một đoạn rồi dựng lại: chỉ đoạn đó được đọc lại.
 await page.getByLabel('Lời đoạn 3').fill('Cảm ơn và hẹn gặp lại các bạn.');
@@ -112,7 +131,8 @@ await page.getByRole('button', { name: 'Dùng kịch bản này' }).click();
 assert.equal(await page.getByLabel('Ngữ điệu đoạn 2').inputValue(), 'hoi');
 
 await page.setViewportSize({ width: 390, height: 780 });
-assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'tràn ngang ở 390px');
+const wide = await page.evaluate(() => [...document.querySelectorAll('main *')].filter(e => e.getBoundingClientRect().right > window.innerWidth + 1).map(e => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)}`).slice(0, 6));
+assert.deepEqual(wide, [], 'tràn ngang ở 390px');
 await browser.close();
 await server.close();
 assert.deepEqual(errors, []);

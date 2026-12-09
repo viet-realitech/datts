@@ -119,7 +119,8 @@ Tab Podcast gọi Claude (`claude-opus-5-5`) thẳng từ trình duyệt bằng 
 Kịch bản trả về theo cấu trúc: mỗi đoạn một ngữ điệu (chào, kể, hỏi, ngạc nhiên, tâm tình, nghiêm túc,
 kết). Khi đọc bằng giọng clone nhanh, mỗi đoạn lấy bản thu cùng ngữ điệu của chính bạn làm mẫu
 (`src/lib/podcast.ts` liệt kê câu nào ứng với ngữ điệu nào), nên tập nghe có lên xuống. Không có khoá
-Claude vẫn dán kịch bản sẵn rồi dựng tập được.
+Claude vẫn dán kịch bản sẵn rồi dựng tập được. Có thể thêm nhạc mở đầu và nhạc kết từ file của bạn; app tự hạ nhạc khi
+giọng vào và ghép thành một file (`src/lib/mix.ts`).
 
 ### ElevenLabs (trả phí)
 

@@ -174,7 +174,11 @@ mark { background: var(--hi); color: #14161c; padding: .02em .18em; border-radiu
 .seg-head label { font-size: .85rem; color: var(--muted); } .seg-head button { margin-left: auto; min-height: 36px; font-size: .85rem; }
 .autonext { justify-content: center; font-size: .88rem; color: var(--muted); }
 .filebtn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 16px; border: 2px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 3px 0 var(--shadow); cursor: pointer; color: var(--text); font: 700 .95rem var(--display); text-transform: none; letter-spacing: 0; }
-.filebtn input { position: absolute; width: 1px; height: 1px; opacity: 0; } .filebtn:focus-within { outline: 3px solid var(--sel); outline-offset: 2px; }
+.filebtn { position: relative; overflow: hidden; }
+.filebtn input[type=file]:not([type=checkbox]):not([type=range]) { position: absolute; left: 0; top: 0; width: 1px; height: 1px; min-height: 0; padding: 0; border: 0; opacity: 0; } .filebtn:focus-within { outline: 3px solid var(--sel); outline-offset: 2px; }
+.music { margin-top: 12px; } .music .chosen { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; } .music .chosen button { min-height: 34px; font-size: .82rem; padding: 0 10px; }
+.filebtn { max-width: 100%; flex-wrap: wrap; padding-block: 6px; } .music .chosen { max-width: 100%; overflow-wrap: anywhere; }
+.filebtn small { font: 400 .78rem var(--body); color: var(--muted); margin-left: 6px; }
 .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 18px; margin-top: 14px; }
 .sliders span { display: flex; justify-content: space-between; color: var(--text); } .sliders b { font-family: var(--mono); }
 .sliders input { width: 100%; accent-color: var(--sel); height: 34px; } .sliders small { text-transform: none; letter-spacing: 0; font: 400 .82rem var(--body); }

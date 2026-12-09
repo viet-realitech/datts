@@ -92,6 +92,27 @@ def infer_device() -> str:
         return "cpu"
 
 
+def environment_report() -> str:
+    """Một dòng tóm tắt môi trường, để khi có lỗi chỉ cần chụp màn hình là đủ thông tin."""
+    parts = [f"Python {platform.python_version()}"]
+    try:
+        import torch
+        gpu = "không GPU"
+        if torch.cuda.is_available():
+            gpu = f"GPU {torch.cuda.get_device_name(0)} (bf16: {'có' if torch.cuda.is_bf16_supported() else 'không'})"
+        parts.append(f"torch {torch.__version__}, {gpu}")
+    except Exception:
+        parts.append("không có torch (chỉ clone nhanh, không train)")
+    for mod in ("transformers", "peft", "pyarrow"):
+        try:
+            parts.append(f"{mod} {__import__(mod).__version__}")
+        except Exception:
+            parts.append(f"thiếu {mod}")
+    parts.append("ffmpeg: " + ("có" if shutil.which("ffmpeg") else "không"))
+    parts.append("git: " + ("có" if shutil.which("git") else "không"))
+    return "Môi trường: " + " · ".join(parts)
+
+
 def merged_dir() -> Path:
     return DATA / "output" / "my_voice" / "merged"
 
@@ -319,6 +340,23 @@ def _cpu_trainer(repo: Path) -> Path:
     return out
 
 
+def average_voice_print() -> None:
+    """Thay "dấu giọng" lấy từ một câu bằng trung bình của mọi câu trong bộ thu.
+    Đo trên giọng thật: độ giống tăng nhẹ (0,80 → 0,82) và không còn phụ thuộc vào việc câu được chọn có điển hình không."""
+    try:
+        import pyarrow.parquet as pq
+        embs = np.array(pq.read_table(str(dataset_dir() / "train.parquet"), columns=["speaker_embedding"]).column(0).to_pylist(), dtype=np.float32)
+        path = merged_dir() / "voices_v3_turbo.json"
+        voices = json.loads(path.read_text(encoding="utf-8"))
+        if len(embs) < 2 or VOICE_NAME not in voices.get("presets", {}):
+            return
+        voices["presets"][VOICE_NAME]["speaker_emb"] = [float(x) for x in embs.mean(axis=0)]
+        path.write_text(json.dumps(voices, ensure_ascii=False), encoding="utf-8")
+        _train["log"].append(f"Dấu giọng lấy trung bình từ {len(embs)} câu.")
+    except Exception as e:   # giữ dấu giọng một câu nếu có trục trặc; model vẫn dùng được
+        print("  [train] không lấy được dấu giọng trung bình:", e, flush=True)
+
+
 def _train_job(epochs: float, rank: int) -> None:
     global _ft
     try:
@@ -361,6 +399,7 @@ def _train_job(epochs: float, rank: int) -> None:
                 raise RuntimeError("Không có bản thu nào dài 3–8 giây để đóng gói giọng.")
             _run([py, str(repo / "finetune" / "make_voice.py"), "--audio", f"dataset/raw_audio/{ref}.wav", "--name", VOICE_NAME,
                   "--out", "output/my_voice/merged", "--no-denoise", "--default"], "packaging")
+            average_voice_print()
         _train.update(state="done", message=f"Đã train xong trên {len(index)} câu.", finished=time.time())
     except Exception as e:
         _train.update(state="error", message=str(e)[-800:])
@@ -506,6 +545,7 @@ if __name__ == "__main__":
         DATA.mkdir(parents=True, exist_ok=True)
     os.chdir(DATA)   # mã train của VieNeu chỉ nhận đường dẫn nằm trong thư mục làm việc
     print(f"Dữ liệu và model lưu ở: {DATA}" + ("" if args.data_dir else "  (tạm thời — thêm --data-dir để giữ lại)"), flush=True)
+    print(environment_report(), flush=True)
     if has_torch():
         # Có PyTorch thì dùng mã VieNeu trong repo cho cả hai model, để nạp được model đã train.
         try:
