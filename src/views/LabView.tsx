@@ -210,7 +210,7 @@ function TrainCard({ kept }: { kept: Take[] }) {
           <div className="row wrap">
             <label className="row">Số vòng train
               <select value={epochs} onChange={e => setEpochs(Number(e.target.value))} disabled={busy || !!sent}>
-                <option value={5}>5 — thử nhanh</option><option value={10}>10 — chuẩn</option><option value={16}>16 — kỹ hơn, lâu hơn</option>
+                <option value={5}>5 — thử nhanh</option><option value={10}>10 — chuẩn</option><option value={16}>16 — lâu hơn, đo chưa thấy giống hơn</option>
               </select>
             </label>
             <button className="primary" disabled={busy || !!sent || usable.length < min} onClick={run}>

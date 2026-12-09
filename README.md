@@ -99,7 +99,13 @@ VIVOS), đo độ giống người nói trên 12 câu giữ riêng bằng bộ m
 | Clone nhanh từ một mẫu | 0,76–0,79 | 0,91–0,93 |
 | Train 3 vòng | 0,77 | 0,94 |
 | Train 10 vòng | 0,82 | 0,95 |
+| Train 20 vòng | 0,82 | 0,96 |
 | Người khác | 0,32 | 0,69 |
+
+Train 20 vòng không giống hơn 10 vòng một cách đo được (sai số kiểm tra chững từ khoảng vòng 14), và thêm
+LoRA cho bộ giải mã âm (`--target all`) chỉ nhỉnh hơn rất ít mà chậm gấp đôi, nên cả hai không là mặc định.
+Sau khi train, máy chủ thay "dấu giọng" một câu bằng trung bình của cả bộ thu: trên hai model thử, độ giống
+tăng từ 0,80 lên 0,82. Mức còn lại so với giọng thật (0,90) là giới hạn của model này.
 
 Độ giống không đo được giọng có tự nhiên hay "nhựa" — phần đó vẫn phải nghe. Máy chủ trả điểm này cho
 từng bản đọc (header `X-Similarity`), app hiện nó trên thẻ mẫu thử.
