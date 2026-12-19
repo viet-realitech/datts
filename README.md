@@ -6,15 +6,16 @@ riêng trên giọng đó, rồi tự dựng thuyết minh và podcast bằng gi
 Toàn bộ bản thu nằm trên thiết bị (IndexedDB). Trình duyệt gọi thẳng engine clone giọng mà bạn cấu
 hình: máy chủ mã nguồn mở tự chạy, hoặc ElevenLabs.
 
-## Năm màn hình
+## Sáu màn hình
 
 | Tab | Việc làm |
 | --- | --- |
-| **Thu âm** | Giáo trình 6 bước: câu văn → ngữ cảnh → nhấn nhá → full bài → bài của tôi → luyện model (240 câu để train). Mỗi bản thu được chấm kỹ thuật (vỡ tiếng, mức giọng, nền ồn, cắt sát, tốc độ đọc). |
-| **Thử mẫu** | Train model riêng trên giọng bạn, tạo giọng clone nhanh từ từng bản thu, sinh mẫu theo lưới giọng × kiểu đọc, nghe mù, chấm sao, xếp hạng. |
-| **Studio** | Lấy công thức thắng cuộc, tinh chỉnh, đọc cả bài dài và tải WAV. |
-| **Podcast** | Claude viết kịch bản từ chủ đề hoặc tư liệu, chia đoạn và gắn ngữ điệu; app đọc từng đoạn bằng giọng bạn rồi ghép thành một tập. |
-| **Dữ liệu** | Cài đặt máy chủ và khoá API, tiến độ, xuất bộ dữ liệu zip kiểu LJSpeech. |
+| **Bắt đầu** | Hành trình năm bước (thu giọng → bật máy chủ → train → nghe thử → làm tập đầu tiên), đang ở bước nào, còn khoảng bao lâu, và một nút "Làm tiếp". Nhắc sao lưu và cài lên Màn hình chính. |
+| **Thu âm** | Giáo trình 6 bước: câu văn → ngữ cảnh → nhấn nhá → full bài → bài của tôi → luyện model (300 câu để train). Mỗi bản thu có nhận xét dễ hiểu ("Dùng được" / "Nên thu lại vì…"), số đo kỹ thuật để sau. App nhớ chỗ đang thu dở, có mẹo luyện giọng. |
+| **Thử mẫu** | Train giọng của bạn, hoặc clone nhanh từ một câu; sinh mẫu, nghe mù, chấm sao, xem điểm "giống %". |
+| **Studio** | Đọc nguyên văn một bài dài bằng công thức đã chọn; có hậu kỳ và kệ "Bài đọc gần đây". |
+| **Podcast** | Claude viết kịch bản nói (một hoặc hai người dẫn), app đọc từng đoạn, cắt lặng thừa, nghỉ theo ngữ cảnh, hậu kỳ về −16 LUFS, ghép nhạc; cho nghe và đọc lại từng đoạn; xuất mô tả, mốc chương, lời thoại, phụ đề; lưu vào "Các tập đã dựng". |
+| **Dữ liệu** | Máy chủ giọng nói, khoá API, sao lưu và khôi phục bằng file zip. |
 
 ## Chạy
 
@@ -65,9 +66,10 @@ Hoặc trên máy Mac/PC/Linux có Python ≥ 3.10: `pip install vieneu fastapi 
 (thêm `torch transformers peft accelerate pyarrow safetensors` nếu muốn train) rồi
 `python public/server/datts_server.py --tunnel` (macOS cần `brew install cloudflared` trước).
 
-Máy chủ in ra một địa chỉ `https://….trycloudflare.com`; dán vào Datts → Dữ liệu → Địa chỉ máy chủ riêng
-rồi bấm "Kiểm tra kết nối". Địa chỉ đổi mỗi lần chạy lại, và ai có địa chỉ đều gọi được máy chủ trong lúc
-nó chạy.
+Máy chủ in ra một dòng `https://….trycloudflare.com#khoá`; dán **nguyên dòng** vào Datts → Dữ liệu → Địa
+chỉ máy chủ riêng rồi bấm "Kiểm tra kết nối". Phần sau dấu `#` là khoá ngẫu nhiên sinh ra mỗi lần chạy; app
+gửi nó trong header `Authorization`, và máy chủ từ chối mọi yêu cầu không có khoá (trừ `/health`). Địa chỉ
+đổi mỗi lần chạy lại. Đặt biến môi trường `DATTS_KEY` nếu muốn tự chọn khoá.
 
 API của máy chủ (để thay bằng model khác nếu muốn):
 
@@ -122,17 +124,41 @@ POST   {địa chỉ}/encode          multipart: file (WAV), bitrate → MP3 (c�
 ### Podcast
 
 Tab Podcast gọi Claude (`claude-opus-5-5`) thẳng từ trình duyệt bằng khoá API của bạn, lưu trên thiết bị.
-Kịch bản trả về theo cấu trúc: mỗi đoạn một ngữ điệu (chào, kể, hỏi, ngạc nhiên, tâm tình, nghiêm túc,
-kết). Khi đọc bằng giọng clone nhanh, mỗi đoạn lấy bản thu cùng ngữ điệu của chính bạn làm mẫu
-(`src/lib/podcast.ts` liệt kê câu nào ứng với ngữ điệu nào), nên tập nghe có lên xuống. Không có khoá
-Claude vẫn dán kịch bản sẵn rồi dựng tập được. Có thể thêm nhạc mở đầu và nhạc kết từ file của bạn; app tự hạ nhạc khi
-giọng vào và ghép thành một file (`src/lib/mix.ts`).
+Lời nhắc (`src/lib/claude.ts`) soạn theo hướng dẫn viết cho phát thanh và nghiên cứu về tiểu từ tiếng Việt:
+viết cho tai, mở bằng một câu móc trước lời chào, dùng tiểu từ đúng vùng giọng (Bắc/Nam), viết mọi con số
+và chữ viết tắt đúng như sẽ đọc. Kịch bản trả về theo cấu trúc: mỗi đoạn có người nói, ngữ điệu và quãng
+nghỉ sau nó, kèm mô tả tập và các chương.
+
+Khi dựng tập (`src/views/PodcastView.tsx`):
+
+- Mỗi đoạn được đọc riêng; khoảng lặng máy tự chèn ở hai đầu bị cắt đi (đo được 0,1–1,5 giây, thất thường),
+  rồi quãng nghỉ được đặt theo ngữ cảnh — sau câu kể khoảng 0,55 giây, sau câu hỏi 0,65, sang ý mới 1,0,
+  trước chi tiết đắt giá 0,8 — có xê dịch nhẹ để không đều như máy (`src/lib/master.ts`).
+- Với giọng clone nhanh, mỗi đoạn lấy bản thu cùng ngữ điệu của chính bạn làm mẫu.
+- Dạng hai người: người thứ hai đọc bằng một giọng khác (giọng dựng sẵn của máy chủ hoặc một giọng bạn tạo).
+- Hậu kỳ chạy ngay trong trình duyệt, không cần máy chủ: lọc trầm, cân tiếng, nén nhẹ, nền phòng −63 dBFS
+  thay cho im lặng tuyệt đối, đưa độ to về −16 LUFS (chuẩn Apple Podcasts) với trần −2 dBFS.
+- Sau khi dựng: nghe từng đoạn và "Đọc lại" riêng đoạn chưa đạt; chép mô tả và mốc chương; tải lời thoại và
+  phụ đề `.srt`. Mỗi tập được lưu vào thư viện trên thiết bị.
+
+Không có khoá Claude vẫn dán kịch bản sẵn rồi dựng tập được.
 
 ### ElevenLabs (trả phí)
 
 Clone giọng cần gói Starter trở lên. Gói miễn phí vẫn dùng được để soát lời đọc bằng Scribe.
 
 Chỉ clone giọng của chính bạn hoặc người đã đồng ý.
+
+## Dữ liệu trên thiết bị
+
+Bản thu là thứ không làm lại được, nên: âm thanh của mỗi bản thu được lưu trong IndexedDB dưới dạng
+`ArrayBuffer` ở một kho riêng và được đọc lại để kiểm tra ngay sau khi ghi (Safari có lúc làm mất file đứng
+sau một `Blob`); mọi chỉnh sửa nhỏ đều đọc bản mới nhất rồi ghi trong một giao dịch; file zip sao lưu chứa cả
+"Bài của tôi"; trên iPad file được đưa ra bảng Chia sẻ ("Lưu vào Tệp") vì tải qua liên kết hay hỏng khi app
+chạy từ Màn hình chính. App trên Màn hình chính và Safari là **hai kho dữ liệu riêng** — chuyển qua lại bằng
+xuất/nhập zip. Trang GitHub Pages dùng chung nguồn (origin) với mọi trang Pages khác của cùng tài khoản, nên
+khoá API lưu trong trình duyệt đọc được từ các trang đó; nếu tài khoản có trang khác không tin cậy, hãy dùng
+tên miền riêng.
 
 ## Giao diện
 
@@ -143,11 +169,12 @@ phẩm ("bàn thu băng từ" — màu phẳng, viền mực, phím lún, đèn 
 ## Kiểm thử
 
 ```bash
-npm test                        # chấm bản thu, WAV, so khớp văn bản
+npm test                        # chấm bản thu, WAV, tách câu, hậu kỳ, ghép nhạc, kịch bản
 npm run build && npm run e2e    # chạy trọn luồng trong Chromium, micro giả + ElevenLabs giả lập
 SERVER=http://localhost:8000 node e2e/oss.mjs       # app gọi datts_server.py thật đang chạy
 SERVER=http://localhost:8000 node e2e/train.mjs     # train thật (chạy máy chủ với DATTS_MIN_CLIPS=3)
 SERVER=http://localhost:8000 node e2e/podcast.mjs   # tab Podcast, Claude giả lập + máy chủ thật
+node e2e/upgrade.mjs            # dữ liệu kiểu cũ còn nguyên sau khi nâng cấp kho lưu trữ
 ```
 
 ## Sửa giáo trình
