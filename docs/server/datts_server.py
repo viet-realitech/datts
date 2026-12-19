@@ -21,15 +21,15 @@ API:  GET  /health
       GET  /train/status
       POST /encode         multipart: file (WAV), bitrate            → audio/mpeg (cần ffmpeg)
 """
-import argparse, hashlib, io, json, os, platform, re, shutil, stat, subprocess, sys, tempfile, threading, time, urllib.request
+import argparse, hashlib, hmac, io, json, os, platform, re, shutil, stat, subprocess, sys, tempfile, threading, time, urllib.request
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 
 MAX_REF_SEC = 8.0     # model chỉ dùng tối đa 8 giây mẫu
 GAP_SEC = 0.25        # khoảng lặng khi ghép nhiều mẫu ngắn
@@ -37,12 +37,27 @@ MAX_TEXT = 5000
 VIENEU_REPO = "https://github.com/pnnbao97/VieNeu-TTS"
 VIENEU_COMMIT = "512de86"   # bản đã chạy thử với máy chủ này; mã train nằm trong repo chứ không có trong gói pip
 VOICE_NAME = "Giọng của tôi"
+NEW_RUN = "my_voice_new"
 MIN_CLIPS = int(os.environ.get("DATTS_MIN_CLIPS", "20"))
-DATA = Path(tempfile.mkdtemp(prefix="datts-data-"))   # main() đổi sang --data-dir nếu có
+DATA = Path(os.environ["DATTS_DATA"]) if os.environ.get("DATTS_DATA") else Path(tempfile.mkdtemp(prefix="datts-data-"))   # main() đổi sang --data-dir nếu có
 DEVICE = "auto"            # thiết bị đọc của model đã train: auto | cpu | cuda
 
 app = FastAPI(title="Datts voice server")
 # Trình duyệt trên iPad gọi thẳng từ trang Datts, nên phải cho phép gọi chéo nguồn.
+KEY = os.environ.get("DATTS_KEY", "")   # main() tự sinh khoá khi mở đường hầm công khai
+BOOT = hex(int(time.time() * 1000))[2:]    # đổi mỗi lần máy chủ khởi động lại, để app biết một phiên train đã mất
+
+
+@app.middleware("http")
+async def require_key(request: Request, call_next):
+    """Địa chỉ đường hầm là công khai: không có khoá thì ai biết địa chỉ cũng đọc được bằng giọng của chủ máy."""
+    if KEY and request.method != "OPTIONS" and request.url.path != "/health":
+        sent = request.headers.get("authorization", "")
+        if not hmac.compare_digest(sent.encode(), f"Bearer {KEY}".encode()):
+            return JSONResponse({"detail": "Sai hoặc thiếu khoá máy chủ. Dán lại nguyên dòng địa chỉ (cả phần sau dấu #) vào Datts."}, status_code=401)
+    return await call_next(request)
+
+
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"], expose_headers=["X-Speed-Applied", "X-Ref-Seconds", "X-Similarity"])
 
 _tts = None
@@ -195,7 +210,8 @@ def target_print(ref_path):
     index = load_index()
     if index:
         names = sorted(index)[:40]
-        key = (len(index), names[0], names[-1])
+        stamp = (dataset_dir() / "index.json").stat().st_mtime if (dataset_dir() / "index.json").exists() else 0
+        key = (len(index), names[0], names[-1], stamp)
         if _centroid["key"] != key:
             vecs = []
             for n in names:
@@ -228,9 +244,11 @@ def change_speed(audio: np.ndarray, rate: int, speed: float) -> tuple[np.ndarray
 
 
 @app.get("/health")
-def health():
+def health(request: Request):
     clips = load_index()
     return {
+        "boot": BOOT, "needs_key": bool(KEY),
+        "authorized": (not KEY) or hmac.compare_digest(request.headers.get("authorization", "").encode(), f"Bearer {KEY}".encode()),
         "ok": True, "engine": "VieNeu-TTS v3 Turbo", "ready": _tts is not None, "max_ref_seconds": MAX_REF_SEC,
         "gpu": has_gpu(), "can_train": has_torch(), "finetuned": finetuned_ready(), "min_clips": MIN_CLIPS,
         "dataset": {"clips": len(clips), "seconds": round(sum(c["sec"] for c in clips.values()), 1)},
@@ -340,13 +358,13 @@ def _cpu_trainer(repo: Path) -> Path:
     return out
 
 
-def average_voice_print() -> None:
+def average_voice_print(model_dir: Path) -> None:
     """Thay "dấu giọng" lấy từ một câu bằng trung bình của mọi câu trong bộ thu.
     Đo trên giọng thật: độ giống tăng nhẹ (0,80 → 0,82) và không còn phụ thuộc vào việc câu được chọn có điển hình không."""
     try:
         import pyarrow.parquet as pq
         embs = np.array(pq.read_table(str(dataset_dir() / "train.parquet"), columns=["speaker_embedding"]).column(0).to_pylist(), dtype=np.float32)
-        path = merged_dir() / "voices_v3_turbo.json"
+        path = model_dir / "voices_v3_turbo.json"
         voices = json.loads(path.read_text(encoding="utf-8"))
         if len(embs) < 2 or VOICE_NAME not in voices.get("presets", {}):
             return
@@ -381,7 +399,7 @@ def _train_job(epochs: float, rank: int) -> None:
             _run(prep, "preparing")
         gpu = has_gpu()
         trainer = repo / "finetune" / "train_lora.py" if gpu else _cpu_trainer(repo)
-        cmd = [py, str(trainer), "--data", "dataset/train.parquet", "--run", "my_voice", "--output-dir", "output",
+        cmd = [py, str(trainer), "--data", "dataset/train.parquet", "--run", NEW_RUN, "--output-dir", "output",
                "--epochs", str(epochs), "--r", str(rank), "--alpha", str(rank * 2), "--log-every", "2", "--eval-every", "20", "--merge"]
         if gpu:
             import torch
@@ -389,17 +407,24 @@ def _train_job(epochs: float, rank: int) -> None:
                 cmd += ["--no-bf16", "--grad-checkpoint"]   # ví dụ Colab T4
         else:
             cmd += ["--batch-size", "2", "--grad-accum", "8", "--num-workers", "0"]
-        shutil.rmtree(DATA / "output" / "my_voice", ignore_errors=True)
+        # Train vào thư mục tạm; model cũ chỉ bị thay khi model mới đã xong hẳn (mất kết nối giữa chừng không làm mất giọng đang dùng).
+        new_run = DATA / "output" / NEW_RUN
+        shutil.rmtree(new_run, ignore_errors=True)
         with _lock:   # không đọc và train cùng lúc trên một máy nhỏ
-            _ft = None
             _run(cmd, "training")
             # Giọng mặc định lấy từ bản thu dài gần 6 giây nhất (model cần 3–8 giây).
             ref = min((n for n, c in index.items() if 3 <= c["sec"] <= 8), key=lambda n: abs(index[n]["sec"] - 6), default=None)
             if ref is None:
                 raise RuntimeError("Không có bản thu nào dài 3–8 giây để đóng gói giọng.")
             _run([py, str(repo / "finetune" / "make_voice.py"), "--audio", f"dataset/raw_audio/{ref}.wav", "--name", VOICE_NAME,
-                  "--out", "output/my_voice/merged", "--no-denoise", "--default"], "packaging")
-            average_voice_print()
+                  "--out", f"output/{NEW_RUN}/merged", "--no-denoise", "--default"], "packaging")
+            average_voice_print(new_run / "merged")
+            if not ((new_run / "merged" / "voices_v3_turbo.json").is_file() and (new_run / "merged" / "update" / "model.safetensors").is_file()):
+                raise RuntimeError("Train chạy xong nhưng không thấy model mới — giữ nguyên model cũ.")
+            _ft = None
+            old = DATA / "output" / "my_voice"
+            shutil.rmtree(old, ignore_errors=True)
+            new_run.rename(old)
         _train.update(state="done", message=f"Đã train xong trên {len(index)} câu.", finished=time.time())
     except Exception as e:
         _train.update(state="error", message=str(e)[-800:])
@@ -427,6 +452,15 @@ def get_train_status():
     return train_status()
 
 
+@app.get("/voices")
+def preset_voices():
+    """Giọng dựng sẵn của model, dùng làm người dẫn thứ hai. Tên trả về dùng lại ở /synthesize với voice=preset:<tên>."""
+    def run():
+        with _lock:
+            return [{"name": name, "label": label} for label, name in tts().list_preset_voices()]
+    return {"voices": run()}
+
+
 @app.post("/synthesize")
 async def synthesize(
     text: str = Form(...),
@@ -444,9 +478,10 @@ async def synthesize(
     speed = min(1.5, max(0.6, speed))
     temperature = min(1.3, max(0.2, temperature))
     finetuned = voice == "finetuned"
+    preset = voice[len("preset:"):].strip() if voice.startswith("preset:") else ""
     if _train["state"] in ("preparing", "training", "packaging"):
         raise HTTPException(409, "Máy chủ đang train, chờ xong rồi đọc tiếp.")
-    if finetuned:
+    if finetuned or preset:
         ref_path, ref_sec = None, 0.0
     else:
         if not ref_audio:
@@ -457,34 +492,34 @@ async def synthesize(
         with _lock:   # model không chạy song song an toàn; xếp hàng từng yêu cầu
             engine = ft() if finetuned else tts()
             started = time.time()
-            kw = {"voice": VOICE_NAME} if finetuned else {"ref_audio": ref_path, "denoise": denoise}
+            kw = {"voice": VOICE_NAME} if finetuned else {"voice": preset} if preset else {"ref_audio": ref_path, "denoise": denoise}
             audio = np.asarray(engine.infer(text, temperature=temperature, **kw), dtype="float32")
             rate = int(engine.sample_rate)
             sim = None
             try:   # điểm giống chỉ để tham khảo; lỗi ở đây không được làm hỏng bản đọc
-                target = target_print(ref_path)
+                target = None if preset else target_print(ref_path)
                 if target is not None:
                     sim = float(voice_print(audio, rate) @ target)
             except Exception as e:
                 print("  không tính được độ giống:", e, flush=True)
             print(f"  {len(text)} ký tự → {len(audio) / rate:.1f}s âm thanh trong {time.time() - started:.1f}s" + (f", độ giống {sim:.2f}" if sim is not None else ""), flush=True)
-            return audio, rate, sim
+            audio, applied = change_speed(audio, rate, speed)   # ffmpeg chạy ở luồng phụ, không chặn các yêu cầu khác
+            return audio, rate, sim, applied
 
     try:
         import anyio
-        audio, rate, sim = await anyio.to_thread.run_sync(run)
+        audio, rate, sim, applied = await anyio.to_thread.run_sync(run)
     except HTTPException:
         raise
     except Exception as e:
         raise HTTPException(500, f"Model báo lỗi: {e}")
-    audio, applied = change_speed(audio, rate, speed)
     buf = io.BytesIO()
     sf.write(buf, np.clip(audio, -1, 1), rate, format="WAV", subtype="PCM_16")
     return Response(buf.getvalue(), media_type="audio/wav", headers={"X-Speed-Applied": str(applied).lower(), "X-Ref-Seconds": f"{ref_sec:.1f}", **({"X-Similarity": f"{sim:.3f}"} if sim is not None else {})})
 
 
 @app.post("/encode")
-async def encode_mp3(file: UploadFile = File(...), bitrate: int = Form(128)):
+def encode_mp3(file: UploadFile = File(...), bitrate: int = Form(128)):
     """Đổi WAV thành MP3 để phát hành (file nhỏ hơn khoảng 6 lần). Cần ffmpeg trên máy chủ."""
     if not shutil.which("ffmpeg"):
         raise HTTPException(501, "Máy chủ không có ffmpeg nên chưa xuất được MP3.")
@@ -492,11 +527,12 @@ async def encode_mp3(file: UploadFile = File(...), bitrate: int = Form(128)):
     with tempfile.TemporaryDirectory() as d:
         src, dst = os.path.join(d, "in.wav"), os.path.join(d, "out.mp3")
         with open(src, "wb") as f:
-            f.write(await file.read())
+            shutil.copyfileobj(file.file, f)
         r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", src, "-codec:a", "libmp3lame", "-b:a", f"{bitrate}k", dst], capture_output=True, text=True)
         if r.returncode != 0 or not os.path.exists(dst):
             raise HTTPException(400, f"ffmpeg không đổi được file: {r.stderr[-300:]}")
-        return Response(open(dst, "rb").read(), media_type="audio/mpeg")
+        with open(dst, "rb") as out:
+            return Response(out.read(), media_type="audio/mpeg")
 
 
 def cloudflared_path() -> str:
@@ -524,7 +560,7 @@ def start_tunnel(port: int) -> None:
             if m and not shown:
                 shown = True
                 bar = "=" * 72
-                print(f"\n{bar}\n  DÁN ĐỊA CHỈ NÀY VÀO DATTS → Dữ liệu → Máy chủ riêng:\n\n      {m.group(0)}\n\n  Giữ cửa sổ này mở trong lúc dùng.\n{bar}\n", flush=True)
+                print(f"\n{bar}\n  DÁN NGUYÊN DÒNG NÀY VÀO DATTS → Dữ liệu → Máy chủ riêng:\n\n      {m.group(0)}#{KEY}\n\n  Phần sau dấu # là khoá riêng của bạn — đừng chia sẻ ảnh chụp có dòng này.\n  Giữ cửa sổ này mở trong lúc dùng.\n{bar}\n", flush=True)
         if not shown:
             print("Không mở được đường hầm Cloudflare. Kiểm tra mạng rồi chạy lại.", flush=True)
 
@@ -540,6 +576,9 @@ if __name__ == "__main__":
     ap.add_argument("--data-dir", default=None, help="nơi giữ bộ dữ liệu và model đã train qua các lần chạy (mặc định: thư mục tạm, mất khi tắt)")
     args = ap.parse_args()
     DEVICE = args.device
+    if args.tunnel and not KEY:
+        import secrets
+        KEY = secrets.token_urlsafe(12)
     if args.data_dir:
         DATA = Path(args.data_dir).resolve()
         DATA.mkdir(parents=True, exist_ok=True)

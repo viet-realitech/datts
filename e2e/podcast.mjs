@@ -159,8 +159,11 @@ assert.equal(await page.getByLabel('Ngữ điệu đoạn 2').inputValue(), 'hoi
 await page.getByLabel('Dạng chương trình').selectOption('duo');
 script.segments[1].speaker = 'B';
 page.once('dialog', d => d.accept());
-await page.getByRole('button', { name: 'Viết lại kịch bản' }).click();
-await page.getByLabel('Người nói đoạn 2').waitFor();
+await Promise.all([
+  page.waitForResponse(r => r.url().includes('api.anthropic.com') && r.request().method() === 'POST'),
+  page.getByRole('button', { name: 'Viết lại kịch bản' }).click(),
+]);
+await page.getByLabel('Lời đoạn 3').waitFor();
 assert.match(claudeBody.system, /Tập hai người dẫn/);
 assert.equal(await page.getByLabel('Người nói đoạn 2').inputValue(), 'B');
 const cohost = page.getByLabel('Giọng người dẫn thứ hai');
