@@ -73,7 +73,9 @@ export function analyze(samples: Float32Array, sampleRate: number, text = ''): M
     else if (snrDb < 30) add('warn', 'Nền hơi ồn so với giọng. Thử phòng yên tĩnh hơn.', 12);
     if (lead < 0.12) add('warn', 'Bắt đầu nói quá sớm — chờ nửa giây sau khi bấm thu.', 8);
     if (trail < 0.12) add('warn', 'Dừng thu quá sát — chờ nửa giây sau chữ cuối.', 8);
-    if (rate > 6.2) add('warn', 'Đọc hơi nhanh. Thuyết minh thường ở mức 3,5–5 âm tiết/giây.', 10);
+    // Nhanh quá mức người đọc được: gần như chắc là bấm nhầm hoặc đọc thiếu câu.
+    if ((rate > 9 && syl >= 3) || (span < 0.45 && syl >= 3)) add('bad', 'Bản thu quá ngắn so với câu — có vẻ bấm nhầm hoặc chưa đọc hết. Thu lại nhé.', 100);
+    else if (rate > 6.2) add('warn', 'Đọc hơi nhanh. Thuyết minh thường ở mức 3,5–5 âm tiết/giây.', 10);
     else if (rate > 0 && rate < 2.2) add('warn', 'Đọc hơi chậm, dễ nghe rời rạc.', 6);
   }
   return {

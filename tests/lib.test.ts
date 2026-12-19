@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { analyze } from '../src/lib/analyze';
 import { chunkText, compare, countSyllables, plain, splitSentences } from '../src/lib/text';
 import { concatFloat32, encodeWav, trimSilence } from '../src/lib/wav';
-import { referenceFor, scriptFromText, STYLES } from '../src/lib/podcast';
+import { pauseKind, referenceFor, scriptFromText, STYLES, toSrt, upgradeSegments } from '../src/lib/podcast';
 import { LESSONS } from '../src/lib/curriculum';
 import { TRAIN_LESSONS } from '../src/lib/corpus';
 import type { Take } from '../src/lib/db';
@@ -77,21 +77,36 @@ describe('text', () => {
     expect(r.words.filter(w => !w.ok).map(w => w.word)).toEqual(['muống']);
     expect(compare('một hai ba', 'một ba').words.map(w => w.ok)).toEqual([true, false, true]);
     expect(compare('một hai', '').score).toBe(0);
+    expect(compare('một hai ba', 'ờ một hai ừm ba nhé').score).toBe(1);
   });
   it('tách câu và gom đoạn', () => {
     expect(splitSentences('Câu một. Câu hai? Câu ba…\nCâu bốn')).toHaveLength(4);
     const chunks = chunkText('A một. B hai. C ba.\n\nĐoạn hai.', 11);
     expect(chunks).toEqual(['A một.', 'B hai.', 'C ba.', 'Đoạn hai.']);
     expect(chunkText('A một. B hai.', 100)).toEqual(['A một. B hai.']);
+    expect(splitSentences('Anh hỏi: “Thật không?” Rồi anh đi.')).toEqual(['Anh hỏi: “Thật không?”', 'Rồi anh đi.']);
+    expect(splitSentences('Tôi ở TP. Hồ Chí Minh. Còn bạn?')).toEqual(['Tôi ở TP. Hồ Chí Minh.', 'Còn bạn?']);
+    expect(splitSentences('Tôi mở cửa… và không còn ai. Hết.')).toEqual(['Tôi mở cửa… và không còn ai.', 'Hết.']);
+    expect(splitSentences('Ôi… Thật vậy sao!')).toEqual(['Ôi…', 'Thật vậy sao!']);
+    const long = Array.from({ length: 60 }, (_, i) => `ý thứ ${i}`).join(', ') + '.';
+    const parts = chunkText(long, 120);
+    expect(parts.every(p => p.length <= 120)).toBe(true);
+    expect(parts.join(' ').replace(/\s+/g, ' ')).toBe(long);
   });
 });
 
 describe('podcast', () => {
-  it('chia kịch bản dán sẵn thành đoạn và đoán ngữ điệu', () => {
+  it('chia kịch bản dán sẵn thành đoạn, đoán ngữ điệu và quãng nghỉ', () => {
     const segs = scriptFromText('Xin chào các bạn. Hôm nay mình kể một chuyện.\n\nBạn có tin không? Thật bất ngờ! Mình thì tin. Và mình sẽ nói vì sao.\n\nHẹn gặp lại tuần sau.');
     expect(segs.map(s => s.style)).toEqual(['chao', 'hoi', 'cam-than', 'ke', 'ket']);
-    expect(segs.map(s => s.newPara)).toEqual([false, true, false, false, true]);
+    expect(segs.map(s => s.pause)).toEqual(['long', 'short', 'short', 'long', 'short']);
+    expect(segs.map(pauseKind)).toEqual(['long', 'question', 'question', 'long', 'short']);
     expect(segs[3].text).toBe('Mình thì tin. Và mình sẽ nói vì sao.');
+  });
+  it('nâng cấp bản nháp kiểu cũ và xuất phụ đề', () => {
+    const up = upgradeSegments([{ id: 'a', style: 'ke', text: 'Một.', newPara: false }, { id: 'b', style: 'hoi', text: 'Hai?', newPara: true }]);
+    expect(up.map(s => [s.pause, s.speaker, s.take])).toEqual([['long', 'A', 0], ['short', 'A', 0]]);
+    expect(toSrt([{ start: 0, end: 1.5, text: 'Một.' }, { start: 3661.25, end: 3662, text: 'Hai?' }])).toBe('1\n00:00:00,000 --> 00:00:01,500\nMột.\n\n2\n01:01:01,250 --> 01:01:02,000\nHai?\n');
   });
   it('mọi câu mẫu ngữ điệu đều có thật trong giáo trình', () => {
     const ids = new Set([...LESSONS, ...TRAIN_LESSONS].flatMap(l => l.items.map(i => i.id)));

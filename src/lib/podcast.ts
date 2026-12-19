@@ -14,8 +14,25 @@ export const STYLES = [
 export type StyleId = (typeof STYLES)[number]['id'];
 export const STYLE_IDS = STYLES.map(s => s.id) as [StyleId, ...StyleId[]];
 
-export interface Segment { id: string; style: StyleId; text: string; newPara: boolean }
-export interface Script { title: string; segments: Segment[] }
+export type Pause = 'none' | 'short' | 'long' | 'beat';
+export type Region = 'bac' | 'nam';
+export type Format = 'solo' | 'duo';
+/** Một đoạn đọc liền hơi. `pause` là quãng nghỉ SAU đoạn; `take` tăng lên mỗi lần bấm "Đọc lại" để lấy một lượt đọc khác. */
+export interface Segment { id: string; speaker: 'A' | 'B'; style: StyleId; text: string; pause: Pause; take: number }
+export interface Chapter { title: string; segment: number }
+export interface Script { title: string; description: string; chapters: Chapter[]; segments: Segment[] }
+export const PAUSES: { id: Pause; label: string }[] = [
+  { id: 'none', label: 'Nối liền' }, { id: 'short', label: 'Nghỉ ngắn' }, { id: 'beat', label: 'Lặng một nhịp' }, { id: 'long', label: 'Nghỉ dài, sang ý mới' },
+];
+
+/** Bản nháp kiểu cũ đánh dấu "nghỉ dài TRƯỚC đoạn" (newPara); đổi sang "nghỉ SAU đoạn" và bổ sung trường mới. */
+export function upgradeSegments(list: unknown[]): Segment[] {
+  const old = list as (Partial<Segment> & { newPara?: boolean })[];
+  return old.map((s, i) => ({
+    id: s.id ?? `m${i}`, speaker: s.speaker ?? 'A', style: s.style ?? 'ke', text: s.text ?? '', take: s.take ?? 0,
+    pause: s.pause ?? (old[i + 1]?.newPara ? 'long' : 'short'),
+  }));
+}
 
 export const TONES = [
   { id: 'tro-chuyen', label: 'Trò chuyện thân mật', brief: 'Một người dẫn nói chuyện trực tiếp với người nghe, xưng "mình", gọi "bạn". Câu ngắn, có câu hỏi tu từ, có ví dụ đời thường.' },
@@ -25,31 +42,46 @@ export const TONES = [
 ] as const;
 export type ToneId = (typeof TONES)[number]['id'];
 
-/** Kịch bản dán sẵn: mỗi câu một đoạn, đoán ngữ điệu từ dấu câu và vị trí. */
+/** Kịch bản dán sẵn: gộp câu kể ngắn cho liền hơi, tách riêng câu hỏi/cảm thán, đoán ngữ điệu từ dấu câu và vị trí. */
 export function scriptFromText(text: string): Segment[] {
   const out: Segment[] = [];
-  const paras = text.replace(/\r/g, '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean);
+  const paras = text.normalize('NFC').replace(/\r/g, '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean);
   paras.forEach((p, pi) => {
     let cur = '';
-    const flush = (first: boolean) => {
+    const flush = () => {
       if (!cur) return;
       const t = cur.trim();
-      const style: StyleId = /\?["”']?$/.test(t) ? 'hoi' : /!["”']?$/.test(t) ? 'cam-than' : pi === 0 && !out.length ? 'chao' : pi === paras.length - 1 && paras.length > 1 ? 'ket' : 'ke';
-      out.push({ id: `p${pi}-${out.length}`, style, text: t, newPara: first && out.length > 0 });
+      const style: StyleId = /\?["”'’]?$/.test(t) ? 'hoi' : /!["”'’]?$/.test(t) ? 'cam-than' : pi === 0 && !out.length ? 'chao' : pi === paras.length - 1 && paras.length > 1 ? 'ket' : 'ke';
+      out.push({ id: `p${pi}-${out.length}`, speaker: 'A', style, text: t, pause: 'short', take: 0 });
       cur = '';
     };
-    let first = true;
     for (const s of splitSentences(p)) {
-      // Câu hỏi/cảm thán đứng riêng để giữ đúng ngữ điệu; câu kể ngắn thì gộp cho liền hơi.
-      const special = /[?!]["”']?$/.test(s);
-      if (cur && (special || (cur + ' ' + s).length > 200)) { flush(first); first = false; }
+      const special = /[?!]["”'’]?$/.test(s);
+      if (cur && (special || (cur + ' ' + s).length > 200)) flush();
       cur = cur ? `${cur} ${s}` : s;
-      if (special) { flush(first); first = false; }
+      if (special) flush();
     }
-    flush(first);
+    flush();
+    if (out.length && pi < paras.length - 1) out[out.length - 1].pause = 'long';   // hết một đoạn văn: nghỉ dài
   });
   return out;
 }
+
+/** Loại quãng nghỉ thực tế sau một đoạn: câu hỏi/cảm thán được nghỉ lâu hơn câu kể một chút. */
+export function pauseKind(seg: Segment): 'none' | 'short' | 'question' | 'long' | 'beat' {
+  return seg.pause === 'short' && /[?!]["”'’]?$/.test(seg.text.trim()) ? 'question' : seg.pause;
+}
+
+/** Phụ đề SRT từ mốc thời gian của từng đoạn. */
+export function toSrt(cues: { start: number; end: number; text: string }[]): string {
+  const t = (s: number) => {
+    const ms = Math.max(0, Math.round(s * 1000));
+    const p = (n: number, w = 2) => String(n).padStart(w, '0');
+    return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
+  };
+  return cues.map((c, i) => `${i + 1}\n${t(c.start)} --> ${t(c.end)}\n${c.text}\n`).join('\n');
+}
+export const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /** Bản thu của người dùng hợp với ngữ điệu này nhất (3–8 giây, đã chọn làm bản chính). */
 export function referenceFor(style: StyleId, takes: Take[]): Take | undefined {

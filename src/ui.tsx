@@ -3,9 +3,9 @@ import { encodeMp3 } from './lib/engines/custom';
 import { download } from './lib/export';
 import { useObjectUrl } from './store';
 
-export function Player({ blob }: { blob: Blob }) {
+export function Player({ blob, onPlay }: { blob: Blob; onPlay?: () => void }) {
   const url = useObjectUrl(blob);
-  return url ? <audio controls preload="metadata" src={url} /> : null;
+  return url ? <audio controls preload="metadata" src={url} onPlay={onPlay} /> : null;
 }
 
 export function Wave({ peaks, from, to }: { peaks: number[]; from?: number; to?: number }) {

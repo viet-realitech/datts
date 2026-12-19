@@ -13,11 +13,13 @@ const page = await (await browser.newContext({ viewport: { width: 1180, height: 
 const errors = [];
 page.on('pageerror', e => errors.push(String(e)));
 
-const script = { title: 'Dậy sớm có khó không', segments: [
-  { style: 'chao', text: 'Xin chào các bạn, mình rất vui được gặp lại các bạn.', new_paragraph: false },
-  { style: 'hoi', text: 'Bạn đã bao giờ đặt năm cái báo thức mà vẫn không dậy nổi chưa?', new_paragraph: true },
-  { style: 'ket', text: 'Hẹn gặp lại các bạn vào tuần sau.', new_paragraph: true },
-] };
+const script = { title: 'Dậy sớm có khó không', description: 'Vì sao dậy sớm khó và cách bắt đầu.',
+  chapters: [{ title: 'Mở đầu', segment_index: 0 }, { title: 'Lời kết', segment_index: 2 }],
+  segments: [
+    { speaker: 'A', style: 'chao', text: 'Xin chào các bạn, mình rất vui được gặp lại các bạn.', pause: 'long' },
+    { speaker: 'A', style: 'hoi', text: 'Bạn đã bao giờ đặt năm cái báo thức mà vẫn không dậy nổi chưa?', pause: 'beat' },
+    { speaker: 'A', style: 'ket', text: 'Hẹn gặp lại các bạn vào tuần sau.', pause: 'short' },
+  ] };
 let claudeBody;
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 await page.route('https://api.anthropic.com/**', async route => {
@@ -72,6 +74,10 @@ assert.equal(claudeBody.model, 'claude-opus-5-5');
 assert.equal(claudeBody.fallbacks, 'default');
 assert.equal(claudeBody.output_config.format.type, 'json_schema');
 assert.match(claudeBody.messages[0].content, /khoảng 3 phút/);
+assert.match(claudeBody.messages[0].content, /Vùng giọng: Nam/);
+assert.match(claudeBody.system, /Tiểu từ là ngữ điệu/);
+assert.doesNotMatch(claudeBody.system, /Tập hai người dẫn/);
+assert.equal(await page.getByLabel('Quãng nghỉ sau đoạn 2').inputValue(), 'beat');
 assert.equal(await page.getByLabel('Ngữ điệu đoạn 2').inputValue(), 'hoi');
 await page.getByText(/Chưa có bản thu mẫu cho ngữ điệu: Chào, tươi, Chốt, kết/).waitFor();
 if (shots) await page.screenshot({ path: `${shots}/11-podcast.png`, fullPage: true });
@@ -113,6 +119,24 @@ await page.getByRole('button', { name: 'Dựng lại' }).waitFor({ timeout: 300_
 await page.getByRole('button', { name: 'Tải WAV' }).waitFor({ timeout: 300_000 });
 assert.equal(synth.length, 4);
 
+// Sau khi dựng: nghe được từng đoạn và đọc lại riêng một đoạn; có mô tả, mốc chương, phụ đề và tập nằm trong thư viện.
+assert.equal(await page.locator('.seg-audio').count(), 3);
+await page.getByRole('button', { name: 'Đọc lại đoạn 2' }).click();
+await page.getByRole('button', { name: 'Dựng lại' }).waitFor({ timeout: 300_000 });
+assert.equal(synth.length, 5);
+await page.getByRole('heading', { name: '4 · Đem đi phát hành' }).waitFor();
+const chapters = await page.locator('.card', { hasText: 'Đem đi phát hành' }).locator('.chapters li').allInnerTexts();
+assert.equal(chapters.length, 2);
+assert.match(chapters[0], /^0:00\s+Mở đầu/);
+assert.match(chapters[1], /^0:\d\d\s+Lời kết/);
+const [srt] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Tải phụ đề (.srt)' }).click()]);
+const { readFileSync } = await import('node:fs');
+const srtText = readFileSync(await srt.path(), 'utf8');
+assert.match(srtText, /^1\n00:00:0\d,\d{3} --> 00:00:0\d,\d{3}\nXin chào các bạn/);
+assert.equal(srtText.trim().split('\n\n').length, 3);
+await page.getByRole('heading', { name: 'Các tập đã dựng' }).waitFor();
+assert.equal(await page.locator('.library li').count(), 1);   // dựng lại cùng kịch bản không chồng thêm bản mới
+
 // Xuất MP3 qua ffmpeg của máy chủ.
 const [wavDl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Tải WAV' }).click()]);
 assert.equal(wavDl.suggestedFilename(), 'Day-som-co-kho-khong.wav');
@@ -124,11 +148,29 @@ console.log('MP3 nặng', Math.round(size / 1024), 'KB');
 assert.ok(size > 20_000 && size < 400_000);
 
 // Dán kịch bản có sẵn, không cần AI.
+page.once('dialog', d => d.accept());   // kịch bản đã sửa tay nên app hỏi lại trước khi thay
 await page.getByRole('button', { name: 'Dán kịch bản có sẵn' }).click();
 await page.getByLabel('Kịch bản', { exact: true }).fill('Xin chào. Bạn khoẻ không?\n\nHẹn gặp lại.');
 await page.getByText('3 đoạn', { exact: true }).waitFor();
 await page.getByRole('button', { name: 'Dùng kịch bản này' }).click();
 assert.equal(await page.getByLabel('Ngữ điệu đoạn 2').inputValue(), 'hoi');
+
+// Hai người dẫn: lời nhắc đổi theo, và lượt của người thứ hai đọc bằng giọng dựng sẵn của máy chủ.
+await page.getByLabel('Dạng chương trình').selectOption('duo');
+script.segments[1].speaker = 'B';
+page.once('dialog', d => d.accept());
+await page.getByRole('button', { name: 'Viết lại kịch bản' }).click();
+await page.getByLabel('Người nói đoạn 2').waitFor();
+assert.match(claudeBody.system, /Tập hai người dẫn/);
+assert.equal(await page.getByLabel('Người nói đoạn 2').inputValue(), 'B');
+const cohost = page.getByLabel('Giọng người dẫn thứ hai');
+await cohost.locator('optgroup option').first().waitFor({ state: 'attached' });
+await cohost.selectOption({ index: (await cohost.locator('option').count()) - 1 });
+const before = synth.length;
+await page.getByRole('button', { name: 'Dựng tập' }).click();
+await page.getByRole('button', { name: 'Tải WAV' }).first().waitFor({ timeout: 300_000 });
+assert.equal(await page.locator('.error').count(), 0);
+assert.ok(synth.slice(before).some(b => /name="voice"\r\n\r\npreset:/.test(b)), 'lượt của người thứ hai phải dùng giọng dựng sẵn');
 
 await page.setViewportSize({ width: 390, height: 780 });
 const wide = await page.evaluate(() => [...document.querySelectorAll('main *')].filter(e => e.getBoundingClientRect().right > window.innerWidth + 1).map(e => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)}`).slice(0, 6));

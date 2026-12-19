@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TEST_TEXTS } from '../lib/curriculum';
-import { del, put, uid, type Take, type Trial, type Voice } from '../lib/db';
+import { del, patch, put, uid, type Take, type Trial, type Voice } from '../lib/db';
+import { keepAwake } from '../lib/recorder';
 import { availableEngines, getEngine } from '../lib/engines';
 import { similarity, clearDataset, serverHealth, startTrain, trainStatus, uploadClip, type ServerHealth, type TrainStatus } from '../lib/engines/custom';
 import { presetLabel, presetsFor, type Clip, type EngineId, type Model } from '../lib/engines/types';
@@ -31,8 +32,8 @@ export default function LabView({ goStudio, goSettings }: { goStudio: () => void
   if (!engines.length) return (
     <main className="pad narrow">
       <h2>Thử mẫu giọng</h2>
-      <p>Để tạo giọng clone cần một engine. Nhập khoá API ElevenLabs hoặc địa chỉ máy chủ riêng trong mục Dữ liệu.</p>
-      <button className="primary" onClick={goSettings}>Mở cài đặt</button>
+      <p>Bước này cần máy chủ giọng nói đang chạy. Mở tab Dữ liệu, làm theo ba bước ở mục “Máy chủ giọng nói”, rồi quay lại đây để train giọng của bạn và nghe thử.</p>
+      <button className="primary" onClick={goSettings}>Mở tab Dữ liệu</button>
     </main>
   );
   return (
@@ -86,14 +87,15 @@ function VoiceMaker({ kept, engines }: { kept: Take[]; engines: EngineId[] }) {
   return (
     <section className="card">
       <div className="row between">
-        <h2>1 · Giọng clone</h2>
+        <h2>Hoặc: clone nhanh từ một câu</h2>
         <button className="ghost" onClick={() => setOpen(o => !o)}>{open ? 'Đóng' : '＋ Tạo giọng mới'}</button>
       </div>
-      <p className="dim">Mỗi giọng là một cách chọn bản thu làm mẫu. Tạo vài giọng từ các nhóm bản thu khác nhau (chỉ câu kể, chỉ full bài, pha trộn…) rồi so ở bước 3.</p>
+      <p className="dim">Không cần train: máy bắt chước giọng và ngữ điệu của đúng một câu bạn chọn. Nhanh, nhưng kém giống hơn giọng đã train.</p>
       {voices.length > 0 && (
         <ul className="voices">
           {voices.map(v => (
-            <li key={v.id}><b>{v.name}</b><span className="dim">{v.finetuned ? 'Model đã train trên giọng bạn' : `${ENGINE_LABEL[v.engine]} · ${v.takeIds.length} bản thu · ${fmtSec(v.seconds)}${v.denoise ? ' · khử ồn' : ''}`}</span>
+            <li key={v.id}><b>{v.name}</b><span className="dim">{v.finetuned ? 'Đã train trên giọng bạn' : v.preset ? 'Giọng dựng sẵn của máy chủ' : `${ENGINE_LABEL[v.engine]} · ${v.takeIds.length} bản thu · ${fmtSec(v.seconds)}${v.denoise ? ' · khử ồn' : ''}`}</span>
+              {!v.finetuned && !v.preset && (() => { const t = takes.find(t => t.id === v.takeIds[0]); return t ? <Player blob={t.blob} /> : <span className="warn">Bản thu mẫu đã bị xoá — hãy tạo lại giọng này.</span>; })()}
               <button className="ghost danger" onClick={() => remove(v)}>Xoá</button></li>
           ))}
         </ul>
@@ -137,10 +139,13 @@ function VoiceMaker({ kept, engines }: { kept: Take[]; engines: EngineId[] }) {
 const BUSY: TrainStatus['state'][] = ['preparing', 'training', 'packaging'];
 const STATE_LABEL: Record<TrainStatus['state'], string> = { idle: '', preparing: 'Đang chuẩn bị dữ liệu', training: 'Đang train', packaging: 'Đang đóng gói giọng', done: 'Đã train xong', error: 'Train bị lỗi' };
 const TARGET_SEC = 20 * 60;
+export const FT_ID = 'finetuned';
+// Bài có chữ viết tắt và tên nước ngoài (AI, iPhone, ki-lô-mét…): mỗi người đọc một kiểu nên chữ và tiếng không chắc khớp — không đưa vào train.
+const NO_TRAIN = new Set(['cau-2']);
 
 /** Train một model riêng trên giọng người dùng: gửi bản thu lên máy chủ, theo dõi tiến độ, rồi tạo "giọng đã train". */
 function TrainCard({ kept }: { kept: Take[] }) {
-  const { voices, cfg, refresh } = useStore();
+  const { voices, cfg, setCfg, refresh } = useStore();
   const url = cfg.customUrl;
   const [health, setHealth] = useState<ServerHealth>();
   const [status, setStatus] = useState<TrainStatus>();
@@ -149,16 +154,26 @@ function TrainCard({ kept }: { kept: Take[] }) {
   const [error, setError] = useState('');
   const pending = useRef(false);   // phiên train do chính màn hình này khởi động (hoặc đang chạy dở khi mở lại)
   // Model chỉ học từ câu dài 3–15 giây, thu sạch và đọc đúng chữ.
-  const usable = useMemo(() => kept.filter(t => t.metrics.duration >= 3 && t.metrics.duration <= 15 && t.metrics.score >= 55 && (t.match ?? 1) >= 0.8), [kept]);
+  const usable = useMemo(() => {
+    const seen = new Set<string>();   // cùng một câu thu nhiều kiểu nhấn (bài "Đổi chữ nhấn") chỉ lấy một bản
+    return kept.filter(t => {
+      const key = plain(t.text).toLowerCase();
+      if (NO_TRAIN.has(t.lessonId) || seen.has(key)) return false;
+      if (!(t.metrics.duration >= 3 && t.metrics.duration <= 15 && t.metrics.score >= 55 && (t.match ?? 1) >= 0.8)) return false;
+      seen.add(key); return true;
+    });
+  }, [kept]);
   const seconds = usable.reduce((s, t) => s + t.metrics.duration, 0);
   const min = health?.min_clips ?? 20;
   const hasVoice = voices.some(v => v.finetuned);
 
   const adopt = useCallback(async (label: string) => {
-    for (const v of voices.filter(v => v.finetuned)) await del('voices', v.id);   // máy chủ chỉ giữ một model, giọng cũ không còn đúng
-    await put('voices', { id: uid(), name: label, engine: 'custom', takeIds: [], denoise: false, seconds: 0, createdAt: Date.now(), finetuned: true });
+    // Máy chủ chỉ giữ một model, nên "giọng đã train" luôn dùng một id cố định: công thức ở Studio và các mẫu cũ vẫn trỏ đúng sau khi train lại.
+    for (const v of voices.filter(v => v.finetuned && v.id !== FT_ID)) await del('voices', v.id);
+    await put('voices', { id: FT_ID, name: label, engine: 'custom', takeIds: [], denoise: false, seconds: 0, createdAt: Date.now(), finetuned: true });
+    if (cfg.recipe && voices.some(v => v.finetuned && v.id === cfg.recipe!.voiceId && v.id !== FT_ID)) setCfg({ ...cfg, recipe: { ...cfg.recipe, voiceId: FT_ID } });
     await refresh();
-  }, [voices, refresh]);
+  }, [voices, refresh, cfg, setCfg]);
 
   useEffect(() => {
     let alive = true;
@@ -175,6 +190,8 @@ function TrainCard({ kept }: { kept: Take[] }) {
         const s = await trainStatus(url);
         setStatus(s);
         if (s.state === 'done' && pending.current) { pending.current = false; await adopt(`Model riêng · ${new Date().toLocaleDateString('vi')}`); }
+        // Đang train mà máy chủ báo "chưa làm gì": nó đã khởi động lại và lượt train đó mất rồi.
+        if (s.state === 'idle' && pending.current) { pending.current = false; setError('Máy chủ đã khởi động lại giữa lúc train nên lượt train này bị mất. Model cũ (nếu có) vẫn còn nguyên. Hãy bấm train lại.'); }
       } catch { /* mất mạng tạm thời: thử lại ở nhịp sau */ }
     }, 4000);
     return () => clearInterval(t);
@@ -182,6 +199,7 @@ function TrainCard({ kept }: { kept: Take[] }) {
 
   const run = async () => {
     setError('');
+    const release = keepAwake();   // iPad tắt màn hình là việc gửi dừng giữa chừng
     try {
       await clearDataset(url);
       for (let i = 0; i < usable.length; i++) {
@@ -192,11 +210,12 @@ function TrainCard({ kept }: { kept: Take[] }) {
       pending.current = true;
       setStatus(await startTrain(url, epochs));
     } catch (e) { setSent(undefined); setError(errMsg(e)); }
+    release();
   };
 
   return (
     <section className="card">
-      <h2>Train model riêng</h2>
+      <h2>1 · Train giọng của bạn</h2>
       <p className="dim">Clone nhanh chỉ nghe vài giây mẫu. Train thì dạy hẳn model trên toàn bộ bản thu của bạn, nên giọng bám sát hơn và học luôn cách bạn đọc. Thu các bài ở mục “Luyện model” trong tab Thu âm để có đủ dữ liệu.</p>
       <div className="bar big"><span>{usable.length} câu dùng được · {fmtSec(seconds)}</span><i style={{ width: `${Math.min(100, (seconds / TARGET_SEC) * 100)}%` }} /><b>{Math.round((seconds / TARGET_SEC) * 100)}%</b><span className="dim">của 20 phút</span></div>
       <p className={usable.length < 100 ? 'warn' : 'dim'}>
@@ -283,7 +302,7 @@ function TrialMaker() {
     for (let i = 0; i < jobs.length; i++) {
       const { v, m, p } = jobs[i];
       try {
-        const blob = await getEngine(v.engine, cfg).synthesize({ remoteId: v.remoteId, clips: clipsOf(v, takes), finetuned: v.finetuned, text, model: m.id, settings: p.settings });
+        const blob = await getEngine(v.engine, cfg).synthesize({ remoteId: v.remoteId, clips: clipsOf(v, takes), finetuned: v.finetuned, presetVoice: v.preset, text, model: m.id, settings: p.settings });
         const t: Trial = { id: uid(), voiceId: v.id, voiceName: v.name, engine: v.engine, model: m.id, preset: p.id, settings: p.settings, textId, text, blob, createdAt: Date.now(), rating: 0, note: '', similarity: similarity.get(blob) };
         await put('trials', t);
       } catch (e) { errs.push(`${v.name} · ${m.name} · ${p.label}: ${errMsg(e)}`); }
@@ -311,7 +330,7 @@ function TrialMaker() {
       </div>
       {textId === 'own' ? <textarea rows={3} value={own} onChange={e => setOwn(e.target.value)} placeholder="Dán đoạn văn bạn muốn nghe thử…" /> : <p className="sample">{text}</p>}
       <div className="row end">
-        <span className="dim">{jobs.length} mẫu · khoảng {(jobs.length * text.length).toLocaleString('vi')} ký tự tính phí</span>
+        <span className="dim">{jobs.length} mẫu{chosen.some(v => v.engine === 'elevenlabs') ? ` · khoảng ${(jobs.length * text.length).toLocaleString('vi')} ký tự tính phí` : ''}</span>
         <button className="primary" disabled={!jobs.length || !text || !!progress} onClick={run}>{progress ? `Đang tạo ${progress.done}/${progress.total}…` : `Tạo ${jobs.length} mẫu`}</button>
       </div>
       {errors.map((e, i) => <p key={i} className="error" role="alert">{e}</p>)}
@@ -346,7 +365,8 @@ function Compare({ onUse }: { onUse: (t: Trial) => void }) {
       { title: 'Theo kiểu đọc', rows: agg(t => presetLabel(t.preset)) },
     ];
   }, [trials]);
-  const update = async (t: Trial, patch: Partial<Trial>) => { await put('trials', { ...t, ...patch }); await refresh(); };
+  // Sửa đúng trường vừa đổi trên bản mới nhất trong kho: chạm sao ngay sau khi gõ ghi chú không được làm mất ghi chú.
+  const update = async (t: Trial, change: Partial<Trial>) => { await patch('trials', t.id, change); await refresh(); };
 
   return (
     <section className="card">

@@ -1,10 +1,11 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { analyze, peaks } from './analyze';
 import { put, uid, type Take } from './db';
+import type { Lesson } from './curriculum';
 import { plain } from './text';
 
 /** Gói bản thu thành bộ dữ liệu kiểu LJSpeech: wavs/*.wav + metadata.csv (id|văn bản) + takes.json. */
-export async function buildDataset(takes: Take[]): Promise<Blob> {
+export async function buildDataset(takes: Take[], customLessons: Lesson[] = []): Promise<Blob> {
   const files: Record<string, Uint8Array> = {};
   const rows: string[] = [];
   const meta: unknown[] = [];
@@ -19,6 +20,8 @@ export async function buildDataset(takes: Take[]): Promise<Blob> {
   }
   files['metadata.csv'] = strToU8(rows.join('\n') + '\n');
   files['takes.json'] = strToU8(JSON.stringify(meta, null, 2));
+  // "Bài của tôi": thiếu file này thì khôi phục xong sẽ không còn thấy các bản thu của bài tự soạn.
+  files['lessons.json'] = strToU8(JSON.stringify(customLessons, null, 2));
   // WAV không nén thêm được bao nhiêu; lưu nguyên để nhanh và nhẹ RAM trên iPad.
   return new Blob([zipSync(files, { level: 0 })], { type: 'application/zip' });
 }
@@ -45,9 +48,15 @@ export function readWav(bytes: Uint8Array): { samples: Float32Array; sampleRate:
 }
 
 /** Nhập lại bản thu từ file zip đã xuất. Bỏ qua bản đã có sẵn (cùng câu, cùng thời điểm thu). */
-export async function importDataset(file: Blob, existing: Take[]): Promise<{ added: number; skipped: number }> {
+export async function importDataset(file: Blob, existing: Take[], knownLessonIds: string[] = []): Promise<{ added: number; skipped: number; lessons: number }> {
   const files = unzipSync(new Uint8Array(await file.arrayBuffer()));
   if (!files['takes.json']) throw new Error('File zip này không phải bản xuất từ Datts (thiếu takes.json).');
+  let lessons = 0;
+  if (files['lessons.json']) {
+    for (const l of JSON.parse(strFromU8(files['lessons.json'])) as Lesson[]) {
+      if (l?.id && Array.isArray(l.items) && !knownLessonIds.includes(l.id)) { await put('lessons', { ...l, custom: true }); lessons++; }
+    }
+  }
   const meta = JSON.parse(strFromU8(files['takes.json'])) as { id: string; itemId?: string; createdAt?: number; lesson: string; text: string; markedText?: string; kept?: boolean; transcript?: string; match?: number }[];
   const have = new Set(existing.map(t => `${t.itemId}@${t.createdAt}`));
   const keptItems = new Set(existing.filter(t => t.kept).map(t => t.itemId));
@@ -67,7 +76,7 @@ export async function importDataset(file: Blob, existing: Take[]): Promise<{ add
     });
     added++;
   }
-  return { added, skipped };
+  return { added, skipped, lessons };
 }
 
 /** Tên file chỉ gồm ký tự ASCII: có trình duyệt bỏ hẳn tên có dấu và lưu thành "download" không đuôi. */
@@ -79,10 +88,22 @@ export function safeFileName(name: string): string {
   return (base || 'datts') + ext;
 }
 
-export function download(blob: Blob, name: string) {
+/** iPad/iPhone: tải file qua liên kết hay hỏng khi app chạy từ Màn hình chính, nên ở đó đưa file ra bảng Chia sẻ ("Lưu vào Tệp"). */
+const appleTouch = () => typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1 && /Mac|iPad|iPhone/.test(navigator.platform ?? '');
+
+/** Đưa file cho người dùng. Phải gọi ngay trong lúc xử lý một cú chạm (bảng Chia sẻ đòi vậy); nếu không chia sẻ được thì tải theo cách thường. */
+export async function saveFile(blob: Blob, name: string): Promise<void> {
   name = safeFileName(name);
+  if (appleTouch() && typeof navigator.canShare === 'function') {
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    if (navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); return; }
+      catch (e) { if ((e as Error).name === 'AbortError') return; /* lỗi khác: thử cách thường bên dưới */ }
+    }
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 30_000);
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
+export const download = (blob: Blob, name: string) => { void saveFile(blob, name); };

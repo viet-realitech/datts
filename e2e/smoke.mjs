@@ -39,6 +39,8 @@ await page.route('https://api.elevenlabs.io/**', async route => {
 const shot = async name => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }); };
 
 await page.goto('http://localhost:4179/');
+await page.getByRole('heading', { name: 'Giọng của bạn, đọc thay bạn.' }).waitFor();
+await page.getByRole('button', { name: /Làm tiếp: Thu giọng của bạn/ }).waitFor();
 await page.getByRole('tab', { name: 'Dữ liệu' }).click();
 await page.getByLabel('Khoá API ElevenLabs').fill('sk_test');
 
@@ -95,10 +97,20 @@ await shot('4-studio');
 
 // 4. Xuất bộ dữ liệu + dữ liệu còn sau khi tải lại
 await page.getByRole('tab', { name: 'Dữ liệu' }).click();
-const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: /Xuất bản chính \(1\)/ }).click()]);
+await page.getByRole('button', { name: /Xuất bản chính \(1\)/ }).click();
+const [dl] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Lưu file zip' }).click()]);
 assert.match(dl.suggestedFilename(), /^datts-dataset-.*\.zip$/);
 await shot('5-du-lieu');
 await page.reload();
+// Mở lại app: trang Bắt đầu cho thấy tiến độ, tab Thu âm quay về đúng câu đang dở.
+await page.getByRole('heading', { name: 'Giọng của bạn, đọc thay bạn.' }).waitFor();
+await page.getByRole('tab', { name: 'Thu âm' }).click();
+await page.locator('.lesson.on', { hasText: 'Tập thử' }).waitFor();   // nhớ đúng bài đang mở trước khi tải lại
+const backToFirst = async () => {
+  await page.locator('.lesson', { hasText: 'Thanh điệu' }).click();   // nhảy tới câu đầu tiên chưa thu…
+  await page.getByRole('button', { name: 'Câu trước' }).click();        // …lùi về câu đã thu
+};
+await backToFirst();
 await page.locator('.take.kept').waitFor();
 
 // 5. Nhập lại từ zip: bản đã có thì bỏ qua; xoá sạch rồi nhập lại thì khôi phục được.
@@ -110,10 +122,12 @@ page.once('dialog', d => d.accept());
 await page.getByRole('button', { name: 'Xoá tất cả trên thiết bị này' }).click();
 await page.getByRole('button', { name: /Xuất bản chính \(0\)/ }).waitFor();
 await page.locator('.filebtn input').setInputFiles(zip);
-await page.getByText('Đã nhập 1 bản thu.').waitFor();
+await page.getByText('Đã nhập 1 bản thu, khôi phục 1 bài tự soạn.').waitFor();
 await page.getByRole('tab', { name: 'Thu âm' }).click();
+await page.locator('.lesson', { hasText: 'Kiểu câu' }).click();
+await backToFirst();
 await page.locator('.take.kept').waitFor();
-assert.match(await page.locator('.take.kept .chips').innerText(), /Khớp lời 100%/);
+assert.match(await page.locator('.take.kept .match').innerText(), /Khớp lời 100%/);
 
 // Bố cục điện thoại/iPad dọc không tràn ngang
 await page.setViewportSize({ width: 390, height: 780 });

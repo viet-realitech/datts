@@ -41,6 +41,10 @@ function shape(music: Clip, rate: number, maxSec: number, voicePeak: number): Fl
 
 /** Trả về cả tập: [nhạc mở đầu → giọng (chồng lên đuôi nhạc)] … [giọng → nhạc kết (vào dưới câu cuối)]. */
 export function mixEpisode(voice: Float32Array, rate: number, music: { intro?: Clip; outro?: Clip }): Float32Array {
+  return mixEpisodeAt(voice, rate, music).audio;
+}
+/** Như mixEpisode, kèm thời điểm (giây) giọng bắt đầu trong bản ghép — để tính mốc chương và phụ đề. */
+export function mixEpisodeAt(voice: Float32Array, rate: number, music: { intro?: Clip; outro?: Clip }): { audio: Float32Array; voiceStart: number } {
   const vp = peakOf(voice) || 1;
   const intro = music.intro ? shape(music.intro, rate, INTRO_SEC, vp) : new Float32Array(0);
   const outro = music.outro ? shape(music.outro, rate, OUTRO_SEC, vp) : new Float32Array(0);
@@ -51,7 +55,7 @@ export function mixEpisode(voice: Float32Array, rate: number, music: { intro?: C
   out.set(intro, 0);
   for (let i = 0; i < voice.length; i++) out[voiceAt + i] += voice[i];
   for (let i = 0; i < outro.length; i++) out[outroAt + i] += outro[i];
-  return out;
+  return { audio: out, voiceStart: voiceAt / rate };
 }
 
 /** Đưa đỉnh về khoảng -1 dB. */

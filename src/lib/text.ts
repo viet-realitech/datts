@@ -29,12 +29,50 @@ export function compare(script: string, heard: string): { score: number; words: 
     else j--;
   }
   words.reverse();
-  return { score: Math.max(0, 1 - d[m][n] / m), words };
+  // Điểm = tỉ lệ chữ trong kịch bản được đọc đúng. Chữ máy nghe thừa (tiếng đệm) không làm mất điểm.
+  return { score: words.filter(w => w.ok).length / m, words };
 }
 
-/** Tách văn bản dài thành các câu để thu từng câu. */
+// Viết tắt có dấu chấm nhưng không kết câu.
+const ABBR = /(?:^|[\s(“"'])(?:TP|Tp|tp|TS|ThS|PGS|GS|BS|Th|Ths|Mr|Mrs|Dr|St|Q|P|Đ|đ|v\.v|vv|No)\.$/;
+
+/** Tách văn bản dài thành các câu để thu/đọc từng câu. Không dùng lookbehind (Safari cũ không hiểu và sẽ trắng trang). */
 export function splitSentences(s: string): string[] {
-  return s.replace(/\r/g, '').split(/(?<=[.!?…])\s+|\n+/).map(x => x.trim()).filter(x => x.length > 1);
+  const out: string[] = [];
+  for (const line of s.replace(/\r/g, '').split(/\n+/)) {
+    // Dấu kết câu, kèm ngoặc kép/ngoặc đơn đóng nếu có, rồi tới khoảng trắng.
+    const re = /[.!?…]+["”’')\]]*(?=\s|$)/g;
+    let start = 0, m: RegExpExecArray | null;
+    while ((m = re.exec(line))) {
+      const end = m.index + m[0].length;
+      const piece = line.slice(start, end);
+      const rest = line.slice(end).trimStart();
+      // "TP. Hồ Chí Minh", "v.v." hay dấu ba chấm giữa câu (chữ sau viết thường) thì chưa phải hết câu.
+      if (m[0].startsWith('.') && ABBR.test(piece)) continue;
+      if (/^[…]|^\.{3}/.test(m[0]) && rest && /^\p{Ll}/u.test(rest)) continue;
+      if (piece.trim().length > 1) out.push(piece.trim());
+      start = end;
+    }
+    const tail = line.slice(start).trim();
+    if (tail.length > 1) out.push(tail);
+  }
+  return out;
+}
+
+/** Bẻ một câu quá dài ở dấu phẩy (hoặc khoảng trắng) gần giới hạn nhất, để một lần gọi máy chủ không vượt thời gian chờ. */
+function wrapLong(sentence: string, max: number): string[] {
+  const out: string[] = [];
+  let rest = sentence;
+  while (rest.length > max) {
+    const head = rest.slice(0, max);
+    let cut = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '), head.lastIndexOf(': '));
+    cut = cut > max * 0.4 ? cut + 1 : head.lastIndexOf(' ');
+    if (cut <= 0) cut = max;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
 }
 
 /** Gom câu thành các đoạn ≤ `max` ký tự để tổng hợp bài dài. */
@@ -42,7 +80,7 @@ export function chunkText(s: string, max = 700): string[] {
   const out: string[] = [];
   for (const para of s.replace(/\r/g, '').split(/\n\s*\n|\n/).map(p => p.trim()).filter(Boolean)) {
     let cur = '';
-    for (const sent of splitSentences(para)) {
+    for (const sent of splitSentences(para).flatMap(x => wrapLong(x, max))) {
       if (cur && (cur + ' ' + sent).length > max) { out.push(cur); cur = sent; }
       else cur = cur ? cur + ' ' + sent : sent;
     }

@@ -1,4 +1,4 @@
-// Người dùng cũ có sẵn dữ liệu ở phiên bản kho lưu trữ 1: nâng lên bản 2 phải giữ nguyên bản thu.
+// Người dùng cũ có sẵn dữ liệu ở phiên bản kho lưu trữ 1: nâng lên bản mới phải giữ nguyên bản thu.
 import { createRequire } from 'node:module';
 import { preview } from 'vite';
 import assert from 'node:assert/strict';
@@ -29,10 +29,14 @@ await page.evaluate(() => new Promise((res, rej) => {
 }));
 
 await page.goto('http://localhost:4183/');
+await page.getByRole('tab', { name: 'Thu âm' }).click();
 await page.locator('.take.kept').waitFor();
 assert.match(await page.locator('.lesson.on .count').innerText(), /1\/12/);
 const stores = await page.evaluate(() => new Promise(res => { const o = indexedDB.open('datts'); o.onsuccess = () => res([o.result.version, [...o.result.objectStoreNames]]); }));
-assert.deepEqual(stores, [2, ['assets', 'lessons', 'takes', 'trials', 'voices']]);
+assert.deepEqual(stores, [3, ['assets', 'audio', 'episodes', 'lessons', 'takes', 'trials', 'voices']]);
+// Âm thanh của bản thu cũ đã được chuyển sang kho riêng, đủ số byte.
+const moved = await page.evaluate(() => new Promise(res => { const o = indexedDB.open('datts'); o.onsuccess = () => { const tx = o.result.transaction(['audio', 'takes']); tx.objectStore('audio').get('old1').onsuccess = e => { const a = e.target.result; tx.objectStore('takes').get('old1').onsuccess = e2 => res([a?.bytes?.byteLength, 'blob' in e2.target.result]); }; }; }));
+assert.deepEqual(moved, [100, false]);
 await browser.close();
 await server.close();
 assert.deepEqual(errors, []);

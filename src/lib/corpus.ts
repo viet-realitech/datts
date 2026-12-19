@@ -1,8 +1,9 @@
 import type { Lesson } from './curriculum';
 
-// Bộ câu để train model riêng: ~240 câu đủ kiểu (kể, hỏi, cảm thán, số liệu, tâm tình), mỗi câu đọc 4–12 giây.
+// Bộ câu để train model riêng: 300 câu đủ kiểu (kể, hỏi, cảm thán, số liệu, tâm tình), mỗi câu đọc 4–12 giây.
 // Model học luôn phong cách đọc, nên hãy đọc đúng chất giọng bạn muốn dùng cho thuyết minh và podcast.
 // Số được viết bằng chữ để lời đọc khớp tuyệt đối với văn bản. Chỉ thêm câu ở cuối mỗi bài: id tính theo thứ tự.
+// Hai bài cuối được soạn sau khi đo độ phủ: chúng bù 11 vần thông dụng còn thiếu và nâng tỉ lệ câu hỏi, câu cảm thán.
 const SETS: [string, string][] = [
   ['Đời thường', `
 Sáng nay tôi dậy sớm hơn mọi ngày, pha một ấm trà rồi ngồi nhìn ra khoảng sân còn ướt sương.
@@ -48,7 +49,7 @@ Những thửa ruộng bậc thang ở Mù Cang Chải là kết quả lao độ
 Con báo gấm di chuyển nhẹ đến mức gần như không để lại một tiếng động nào.
 Cây đước cắm bộ rễ chằng chịt xuống bùn, giữ đất và chắn sóng cho cả vùng ven biển.
 Vào mùa khô, đàn voi phải đi hàng chục cây số mỗi ngày để tìm nguồn nước.
-Sương muối phủ trắng đỉnh Fansipan, tạo nên một khung cảnh hiếm thấy ở xứ nhiệt đới.
+Sương muối phủ trắng đỉnh Phan Xi Păng, tạo nên một khung cảnh hiếm thấy ở xứ nhiệt đới.
 Rùa biển mẹ quay về đúng bãi cát nơi nó từng chào đời để đẻ trứng.
 Dải Trường Sơn hùng vĩ chạy dọc đất nước, là ranh giới tự nhiên giữa hai vùng khí hậu.
 Một cây cổ thụ có thể là nơi trú ngụ của hàng trăm loài côn trùng và chim chóc.
@@ -71,7 +72,7 @@ Về cơ bản, trí tuệ nhân tạo học từ dữ liệu, giống như các
 Một chiếc điện thoại ngày nay mạnh hơn cả dàn máy tính đã đưa con người lên Mặt Trăng.
 Ánh sáng mất khoảng tám phút để đi từ Mặt Trời đến Trái Đất.
 Bộ não con người có khoảng tám mươi sáu tỉ tế bào thần kinh liên kết với nhau.
-Internet vạn vật cho phép tủ lạnh, đèn và máy giặt trò chuyện được với nhau.
+Mạng kết nối vạn vật cho phép tủ lạnh, đèn và máy giặt trò chuyện được với nhau.
 Vắc xin hoạt động bằng cách dạy hệ miễn dịch nhận diện kẻ thù từ trước.
 Điện mặt trời đã rẻ hơn gần chín mươi phần trăm chỉ trong vòng mười năm qua.
 Mã nguồn mở nghĩa là bất kỳ ai cũng có thể xem, sửa và chia sẻ phần mềm đó.
@@ -86,7 +87,7 @@ Mật khẩu mạnh nên dài ít nhất mười hai ký tự và không dùng l
 Cơ thể người trưởng thành chứa khoảng sáu mươi phần trăm là nước.
 Lãi kép được ví như kỳ quan thứ tám của thế giới, vì tiền tự sinh ra tiền.
 Dữ liệu lớn chỉ thật sự có giá trị khi chúng ta biết đặt đúng câu hỏi.
-Robot hút bụi dùng cảm biến để vẽ lại bản đồ căn nhà của bạn.
+Rô bốt hút bụi dùng cảm biến để vẽ lại bản đồ căn nhà của bạn.
 Vi khuẩn đường ruột ảnh hưởng đến cả tâm trạng, chứ không riêng gì tiêu hoá.
 Một mô hình ngôn ngữ dự đoán từ tiếp theo dựa trên hàng tỉ câu văn đã đọc.
 In ba chiều giờ đây có thể tạo ra cả một ngôi nhà chỉ trong vài ngày.
@@ -252,6 +253,68 @@ Hãy sống sao cho phiên bản mười tuổi của bạn nhìn vào sẽ th�
 Mỗi lựa chọn đều có cái giá của nó, kể cả việc không lựa chọn gì.
 Khiêm tốn không có nghĩa là nghĩ ít về mình, mà là nghĩ về mình ít hơn.
 Cuối cùng thì, mỗi ngày tốt hơn một phần trăm cũng đã là rất đủ.`],
+  ['Góc phố, góc vườn', `
+Ông lão ngồi bên hiên, chậm rãi khuấy ly cà phê rồi kể về khu vườn ngày xưa.
+Con đường đèo ngoằn ngoèo uốn quanh sườn núi, nhìn từ xa như một dải lụa mỏng.
+Ngoài bến, những cánh buồm nâu căng gió, đưa thuyền ra khơi khi trời còn mờ sương.
+Người thợ quét lớp sơn cuối cùng, rồi lùi lại ngắm bức tường như ngắm một tác phẩm.
+Đàn bướm vàng bay lượn trên vạt cỏ, làm cả khoảng đồi bừng lên sắc màu.
+Mùa thu hoạch đến, cả làng tụm lại phơi lúa, tiếng cười nói vang khắp sân đình.
+Cô bé tóc xoăn ôm chiếc hộp gỗ nhỏ, bên trong cất giữ những lá thư cũ.
+Ông ngoại thường bảo, muốn sống thanh thản thì bớt so đo và chịu khó lắng nghe.
+Vách đá bị sóng khoét sâu qua hàng nghìn năm, tạo thành những hang động kỳ lạ.
+Chú hươu con dè dặt bước ra khỏi bụi rậm, đôi tai khẽ vểnh lên nghe ngóng.
+Bà ngoại nhuộm vải bằng lá cây rừng, ra một màu chàm dịu mắt và bền màu.
+Chiếc khung tranh treo hơi lệch, nhưng chẳng ai nỡ sửa vì đó là chỗ mẹ tự tay treo.
+Hoa quỳnh chỉ nở về đêm, hương thơm thoang thoảng rồi tàn trước khi trời kịp sáng.
+Thằng bé quăng chiếc cần câu xuống ao, rồi ngồi im nín thở chờ cá cắn câu.
+Ngọn đèn dầu chập chờn trong gió, soi bóng mẹ ngồi khâu áo đến tận khuya.
+Anh khoác chiếc áo mưa cũ, dắt xe ra đầu ngõ khi tiếng kẻng báo giờ vừa vang lên.
+Mỗi chiều, những chiếc xuồng ba lá nối đuôi nhau chở trái cây ra chợ nổi.
+Từ tầng thượng nhìn xuống, dòng người lướt qua như những vệt sáng không bao giờ dứt.
+Trong bếp, mẹ ướp cá với nghệ và gừng, mùi thơm lan ra tận ngoài hiên.
+Gió biển thổi lồng lộng trên boong tàu, mang theo vị mặn mòi của đại dương.
+Người nghệ sĩ vẽ nguệch ngoạc vài nét, vậy mà bức phác thảo đã có hồn.
+Bác nông dân vội vã gom lúa trước khi những giọt mưa đầu tiên kịp rơi xuống.
+Cuộc đời đôi khi oái oăm, người cần thì chẳng gặp, người gặp thì chẳng còn cần.
+Người đàn ông huênh hoang kể chuyện, nhưng ai cũng biết anh ta chỉ nói cho vui.
+Chiếc loa nhỏ khuếch đại tiếng đàn, khiến cả quán bỗng chốc lặng im lắng nghe.
+Đêm ấy trăng có quầng, các cụ bảo thế nào ngày mai cũng sắp có gió to.
+Đứa trẻ chống khuỷu tay lên bàn, mải mê ngắm đàn kiến tha mồi qua khe cửa.
+Mãi mãi về sau, tôi vẫn nhớ những buổi chiều ngồi đọc sách dưới gốc me già.
+Bình rượu nếp ủ kỹ trong chum, đến ngày giỗ ông bà mới mang ra mời khách.
+Con ếch ngồi yên trên lá sen, chờ chú chuồn chuồn bay ngang qua là đớp gọn.`],
+  ['Hỏi han & cảm thán', `
+Bạn còn nhớ lần cuối cùng mình ngồi yên ngắm hoàng hôn là khi nào không?
+Có ai trong chúng ta chưa từng băn khoăn trước một ngã rẽ quan trọng của đời mình?
+Vì sao loài chim di cư có thể bay hàng nghìn cây số mà không hề lạc đường?
+Nếu ngày mai không còn điện thoại hoặc mạng, bạn sẽ làm gì với khoảng thời gian rảnh ấy?
+Trời ơi, cả vườn hoa hồng nở rộ chỉ sau một đêm mưa xuân!
+Thật không ngờ, chỉ một tấm séc nhỏ lại cứu cả xưởng gỗ qua mùa khó khăn!
+Ơ kìa, con mèo nhà ai ngoạm nguyên con cá to chạy tót lên mái nhà kìa!
+Bạn có biết vì sao những con đường ở Đà Lạt lại quanh co ngoằn ngoèo đến thế không?
+Chao ôi, tiếng sóng vỗ vào mạn thuyền nghe sao mà êm đềm đến vậy!
+Chúng ta nên quẹo trái ở ngã tư tiếp theo, hay cứ đi thẳng cho chắc?
+Tại sao một bài hát cũ lại có thể làm ta rưng rưng nước mắt sau bao nhiêu năm?
+Tuyệt quá, cuối cùng thì đội mình cũng thoát khỏi vòng loại trong gang tấc!
+Anh có chắc là mình đã khoá cửa và tắt bếp trước khi ra khỏi nhà chưa?
+Ai mà ngờ được, cậu bé hay ngủ gật ngày nào giờ đã thành nhà khoa học!
+Bạn sẽ chọn sống giữa một thành phố sôi động hay một vùng quê yên bình?
+Ối, suýt nữa thì tôi ngã huỵch xuống bậc thềm vì trượt chân trên rêu!
+Nghe tiếng ve kêu ran, bạn có thấy mùa hè năm nào cũng đến sớm hơn không?
+Làm sao để giữ được ngọn lửa đam mê khi công việc cứ lặp đi lặp lại mỗi ngày?
+Đẹp quá, cả cánh đồng lúa chín vàng óng như được dát một lớp mật ong!
+Bạn đã bao giờ thử ươm một hạt giống rồi kiên nhẫn chờ nó nảy mầm chưa?
+Thôi chết, tôi quên mất buổi họp nhóm lúc chiều nay rồi!
+Liệu có cách nào giúp đứa trẻ bớt run khi phải đứng trước đám đông không?
+Thật kỳ diệu, chú chim non đã tự mình bay qua con suối nhỏ trước nhà!
+Vì sao người xưa lại chọn hoa sen làm biểu tượng cho sự thanh cao?
+Bạn có muốn ngồi xuống đây, nghe nốt câu chuyện còn dang dở này không?
+Mừng quá, sau bao ngày ngóng chờ, cơn mưa đầu mùa cuối cùng cũng đã đổ xuống!
+Có phải chính sự chênh lệch giàu nghèo đang khiến thành phố này ngày càng ngột ngạt?
+Chuyện gì sẽ xảy ra nếu ta để cảm xúc dẫn đường, dù chỉ một lần thôi?
+Hay quá, nồi xôi gấc mẹ nấu sáng nay vừa dẻo vừa thơm, ai cũng xin thêm!
+Bạn nghĩ sao, những giấc mơ dang dở có nên được nhặt lại để đi tiếp không?`],
 ];
 
 export const TRAIN_STAGE = 5;

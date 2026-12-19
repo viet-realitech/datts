@@ -11,6 +11,9 @@ import '@fontsource/be-vietnam-pro/latin-400.css';
 import '@fontsource/be-vietnam-pro/latin-500.css';
 import '@fontsource/be-vietnam-pro/latin-700.css';
 import './styles.css';
+import { registerServiceWorker } from './pwa';
+
+registerServiceWorker();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode><StoreProvider><App /></StoreProvider></StrictMode>,
